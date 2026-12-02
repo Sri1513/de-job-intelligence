@@ -123,7 +123,8 @@ def _merge_repost_location(cur, job_id: str, city: str, job_url: str) -> None:
 
 
 def stage_raw_jobs(
-    conn, jobs: list, job_category: str = "data_engineering", default_source: str = "JobSpy"
+    conn, jobs: list, job_category: str = "data_engineering", default_source: str = "JobSpy",
+    allow_provided_job_id: bool = False,
 ) -> dict:
     """
     Ingests scraped jobs into PostgreSQL.
@@ -131,6 +132,14 @@ def stage_raw_jobs(
     - Merges new locations into existing job records
     - Calculates an immediate TF-IDF & heuristic fit score (0 Gemini API cost)
     - Stages new records as 'PENDING'
+
+    allow_provided_job_id: when True, a job dict's own "job_id" (if present
+    and non-empty) is used verbatim instead of generate_job_id. Only the
+    career-site scraper passes True: its IDs are req-ID-based
+    (career-<slug>-<req-id>), which keeps two roles with the same title at
+    the same company distinct — generate_job_id hashes company:title only
+    and would collide them. Default False: every existing caller is
+    unaffected (no caller sets job_id on the dict).
     """
     staged_jobs = []
     saved_count = 0
@@ -146,6 +155,7 @@ def stage_raw_jobs(
         "dice": "Dice",
         "email alert": "Email Alert",
         "email-to-jobspy bridge": "Email Alert",
+        "career-site": "Career Site",
     }
 
     resume_text = get_cached_resume(job_category)
@@ -163,7 +173,12 @@ def stage_raw_jobs(
             if not job_url or job_url == "N/A" or not title or not company:
                 continue
 
-            job_id = generate_job_id(company, title, job_url)
+            provided_job_id = str(job.get("job_id") or "").strip()
+            job_id = (
+                provided_job_id
+                if (allow_provided_job_id and provided_job_id)
+                else generate_job_id(company, title, job_url)
+            )
             job_desc = str(job.get("description") or job.get("job_description") or "").strip()
 
             if len(job_desc) < 20:

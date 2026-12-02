@@ -58,6 +58,7 @@ dependencies = [
     # Config & Validation
     "pydantic>=2.10.0",
     "pydantic-settings",
+    "pyyaml",  # career_sites.yaml + llm.yaml config loading
     "python-dotenv",
 ]
 
