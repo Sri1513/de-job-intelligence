@@ -1,0 +1,55 @@
+{
+  "total": 5,
+  "jobPostings": [
+    {
+      "title": "Senior Software Engineer (Back-End)",
+      "externalPath": "/job/Mexico-City-Mexico/Senior-Software-Engineer--Back-End-_R1000688",
+      "timeType": "Full time",
+      "locationsText": "Mexico City, Mexico",
+      "postedOn": "Posted Today",
+      "bulletFields": [
+        "R1000688"
+      ]
+    },
+    {
+      "title": "Senior Manager, Product Manager - Controls & Process Automation",
+      "externalPath": "/job/McLean-VA/Senior-Manager--Product-Manager---Controls---Process-Automation_R249355-2",
+      "timeType": "Full time",
+      "locationsText": "3 Locations",
+      "postedOn": "Posted Today",
+      "bulletFields": [
+        "R249355"
+      ]
+    },
+    {
+      "title": "Senior Software Engineer - Full Stack",
+      "externalPath": "/job/Mexico-City-Mexico/Senior-Software-Engineer---Full-Stack_R243129",
+      "timeType": "Full time",
+      "locationsText": "Mexico City, Mexico",
+      "postedOn": "Posted Today",
+      "bulletFields": [
+        "R243129"
+      ]
+    },
+    {
+      "title": "Senior Associate, Data Scientist - Bureau Data Strategy",
+      "externalPath": "/job/McLean-VA/Senior-Associate--Data-Scientist---Bureau-Data-Strategy_R1004392-1",
+      "timeType": "Full time",
+      "locationsText": "2 Locations",
+      "postedOn": "Posted Today",
+      "bulletFields": [
+        "R1004392"
+      ]
+    },
+    {
+      "title": "Senior Manager, Project Management- eData",
+      "externalPath": "/job/McLean-VA/Senior-Manager--Project-Management--eData_R1006701-1",
+      "timeType": "Full time",
+      "locationsText": "3 Locations",
+      "postedOn": "Posted Today",
+      "bulletFields": [
+        "R1006701"
+      ]
+    }
+  ]
+}

@@ -28,6 +28,9 @@ USER_AGENT = (
 
 # 429 backoff: first retry after rate_limit_seconds * 2, doubling each time.
 _MAX_429_RETRIES = 5
+# Total HTTP attempts per call (initial + retries) for both 429 backoff
+# and transient network errors.
+_MAX_ATTEMPTS = _MAX_429_RETRIES + 1
 
 
 @dataclass
@@ -106,22 +109,84 @@ class CareerSiteAdapter(ABC):
                 )
         return jobs
 
-    # -- polite HTTP ---------------------------------------------------
-    def _post_json(self, url: str, payload: dict) -> dict:
-        """POST JSON with rate limiting + 429 backoff.
+    def fetch_description(self, job: dict) -> str:
+        """Fetch the full job-description TEXT for one normalized job dict.
 
-        Sleeps rate_limit_seconds before every request (Workday 429s on
+        Default: this ATS has no public job-details endpoint — returns ""
+        and the row stages with the pipeline placeholder. Adapters that
+        DO have a public details endpoint override this.
+
+        Must be fail-open: return "" on ANY failure (HTTP error, 404,
+        timeout, unparseable payload) and log it. Never raise — a single
+        job's description must never abort the company run.
+        """
+        return ""
+
+    # -- polite HTTP ---------------------------------------------------
+    def _call_json(self, url: str, make_request) -> dict:
+        """Run make_request() (returns a requests.Response) with rate
+        limiting, 429 backoff, and transient-error retry; return the
+        parsed JSON.
+
+        Sleeps rate_limit_seconds before every attempt (Workday 429s on
         rapid repeats — verified 2026-12-01). On 429, backs off
-        exponentially (respecting Retry-After when present) up to
-        _MAX_429_RETRIES, then raises.
+        exponentially (respecting Retry-After when present). Transient
+        network errors — connection reset, timeout, truncated chunked
+        body (the sandbox egress proxy truncates large responses, seen
+        as IncompleteRead on Workday job-details) — are retried with
+        backoff too. HTTP errors (404 etc.) raise immediately: retrying
+        them cannot help. After all attempts, raises the last transient
+        error, or a rate-limit RuntimeError when every attempt 429'd.
         """
         delay = max(float(self.company.rate_limit_seconds), 0.0)
-        for attempt in range(_MAX_429_RETRIES + 1):
+        last_exc: Exception | None = None
+        for attempt in range(_MAX_ATTEMPTS):
             time.sleep(delay)
-            response = self.session.post(url, json=payload, timeout=30)
+            try:
+                response = make_request()
+            except (
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+                requests.exceptions.ChunkedEncodingError,
+            ) as exc:
+                last_exc = exc
+                wait = delay * (2**attempt)
+                logger.warning(
+                    "Transient network error from %s (%s); retrying in "
+                    "%.0fs (attempt %d/%d)",
+                    url,
+                    exc,
+                    wait,
+                    attempt + 1,
+                    _MAX_ATTEMPTS,
+                )
+                time.sleep(wait)
+                continue
             if response.status_code != 429:
                 response.raise_for_status()
-                return response.json()
+                try:
+                    return response.json()
+                except (
+                    requests.exceptions.ConnectionError,
+                    requests.exceptions.Timeout,
+                    requests.exceptions.ChunkedEncodingError,
+                    ValueError,
+                ) as exc:
+                    # Body read / JSON decode failed (e.g. IncompleteRead
+                    # on a truncated chunked body) — retry the request.
+                    last_exc = exc
+                    wait = delay * (2**attempt)
+                    logger.warning(
+                        "Unreadable response body from %s (%s); retrying "
+                        "in %.0fs (attempt %d/%d)",
+                        url,
+                        exc,
+                        wait,
+                        attempt + 1,
+                        _MAX_ATTEMPTS,
+                    )
+                    time.sleep(wait)
+                    continue
             retry_after = response.headers.get("Retry-After")
             wait = float(retry_after) if retry_after else delay * (2**attempt)
             logger.warning(
@@ -132,31 +197,22 @@ class CareerSiteAdapter(ABC):
                 wait,
             )
             time.sleep(wait)
+        if last_exc is not None:
+            raise last_exc
         raise RuntimeError(
             f"Still rate-limited (429) by {url} after {_MAX_429_RETRIES} retries"
         )
 
+    def _post_json(self, url: str, payload: dict) -> dict:
+        """POST JSON with rate limiting + 429 backoff + transient retry."""
+        return self._call_json(
+            url, lambda: self.session.post(url, json=payload, timeout=30)
+        )
+
     def _get_json(self, url: str, params: dict | None = None) -> dict:
         """GET JSON with the same rate limiting + 429 backoff as _post_json."""
-        delay = max(float(self.company.rate_limit_seconds), 0.0)
-        for attempt in range(_MAX_429_RETRIES + 1):
-            time.sleep(delay)
-            response = self.session.get(url, params=params, timeout=30)
-            if response.status_code != 429:
-                response.raise_for_status()
-                return response.json()
-            retry_after = response.headers.get("Retry-After")
-            wait = float(retry_after) if retry_after else delay * (2**attempt)
-            logger.warning(
-                "429 from %s (attempt %d/%d); waiting %.0fs",
-                url,
-                attempt + 1,
-                _MAX_429_RETRIES,
-                wait,
-            )
-            time.sleep(wait)
-        raise RuntimeError(
-            f"Still rate-limited (429) by {url} after {_MAX_429_RETRIES} retries"
+        return self._call_json(
+            url, lambda: self.session.get(url, params=params, timeout=30)
         )
 
 

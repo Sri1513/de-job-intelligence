@@ -11,6 +11,12 @@ Usage (from the repo root):
     python scripts/run_career_site_scrape.py --live --company "Intel"
     python scripts/run_career_site_scrape.py --live --limit 50
     python scripts/run_career_site_scrape.py --live --config config/career_sites.yaml
+    python scripts/run_career_site_scrape.py --dry-run --no-descriptions  # listing-only, fast
+
+By default each data-role job's full description is fetched from the
+company's public job-details endpoint and its canonical skill IDs are
+extracted (metadata["jd_skill_ids"]) — that is the point of the scraper
+for the Trends pipeline. --no-descriptions skips the per-job fetches.
 
 Runs on the job-sscout VM via cron (see docs/career-site-scraper.md).
 The MCP server never self-triggers, so this script + cron is the schedule.
@@ -24,7 +30,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.core.database import get_db_connection  # noqa: E402
-from src.engine.pipeline_utils import stage_raw_jobs  # noqa: E402
+from src.engine.jd_skill_extractor import skill_ids as jd_skill_ids  # noqa: E402
+from src.engine.pipeline_utils import _is_real_description, stage_raw_jobs  # noqa: E402
 from src.ingestion.career_sites import (  # noqa: E402
     CompanyConfig,
     get_adapter,
@@ -32,6 +39,57 @@ from src.ingestion.career_sites import (  # noqa: E402
 )
 
 logger = logging.getLogger("de-job-intelligence.career_site_scrape")
+
+
+def enrich_descriptions(adapter, jobs: list[dict]) -> dict:
+    """Fetch the full description + extract jd_skill_ids for each job.
+
+    Mutates each job dict in place:
+      - job["description"] = real description text (or "" when the fetch
+        failed — the row then stages with the pipeline placeholder).
+      - job["metadata"]["jd_skill_ids"] = canonical skill IDs from the
+        full JD (the Trends pipeline reads this; [] when no description
+        or the extractor failed).
+
+    Fail-open PER JOB: a failed description fetch (404, 429 exhausted,
+    timeout, short/garbage text) or a failed extraction never drops the
+    job and never aborts the run — the job keeps its listing data.
+
+    Returns {"described": n, "failed": n} counts.
+    """
+    described = 0
+    failed = 0
+    for job in jobs:
+        job.setdefault("metadata", {})
+        job["metadata"]["jd_skill_ids"] = []
+        try:
+            text = adapter.fetch_description(job)
+        except Exception as exc:  # noqa: BLE001 - adapter should not raise, belt and braces
+            logger.warning(
+                "Description fetch raised for %s: %s", job.get("job_id"), exc
+            )
+            failed += 1
+            continue
+        if not isinstance(text, str) or not _is_real_description(text):
+            if text:
+                logger.warning(
+                    "Description for %s is too short to be real (%d chars); "
+                    "keeping placeholder",
+                    job.get("job_id"),
+                    len(text),
+                )
+            failed += 1
+            continue
+        job["description"] = text
+        try:
+            job["metadata"]["jd_skill_ids"] = jd_skill_ids(text)
+        except Exception as exc:  # noqa: BLE001 - extraction must never block staging
+            logger.warning(
+                "Skill extraction failed for %s: %s", job.get("job_id"), exc
+            )
+            job["metadata"]["jd_skill_ids"] = []
+        described += 1
+    return {"described": described, "failed": failed}
 
 
 def is_data_role_title(title: str, title_match: tuple[str, ...]) -> bool:
@@ -62,6 +120,7 @@ def scrape_company(
     title_match: tuple[str, ...],
     limit: int,
     live: bool,
+    with_descriptions: bool = True,
 ) -> dict:
     """Scrape one company. Returns a per-company summary dict.
 
@@ -74,6 +133,8 @@ def scrape_company(
         "data_role": 0,
         "new": 0,
         "skipped": 0,
+        "descriptions": 0,
+        "desc_failed": 0,
         "error": None,
     }
     try:
@@ -85,9 +146,19 @@ def scrape_company(
         if not data_jobs:
             logger.info("%s: no data-role titles in %d fetched postings.", company.name, len(jobs))
             return summary
+        if with_descriptions:
+            counts = enrich_descriptions(adapter, data_jobs)
+            summary["descriptions"] = counts["described"]
+            summary["desc_failed"] = counts["failed"]
         if not live:
             for job in data_jobs:
-                print(f"  [dry-run] {job['job_id']} | {job['title']} | {job['location']} | {job['job_url']}")
+                desc = job.get("description") or ""
+                skills = (job.get("metadata") or {}).get("jd_skill_ids") or []
+                print(
+                    f"  [dry-run] {job['job_id']} | {job['title']} | "
+                    f"{job['location']} | desc {len(desc)} chars | "
+                    f"{len(skills)} skills: {', '.join(skills[:8])}"
+                )
             summary["new"] = len(data_jobs)
             return summary
         with get_db_connection() as conn:
@@ -149,6 +220,21 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Fetch + write new rows to saved_jobs",
     )
+    parser.add_argument(
+        "--with-descriptions",
+        dest="descriptions",
+        action="store_true",
+        default=True,
+        help="Fetch each data-role job's full description + extract "
+        "jd_skill_ids (default: on — skills are the point)",
+    )
+    parser.add_argument(
+        "--no-descriptions",
+        dest="descriptions",
+        action="store_false",
+        help="Listing-only mode: skip per-job description fetches "
+        "(fast; rows stage with the placeholder description)",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -189,7 +275,13 @@ def main(argv: list[str] | None = None) -> int:
     total_new = 0
     for company in enabled:
         print(f"Scraping {company.name} ({company.ats})...")
-        summary = scrape_company(company, config.title_match, args.limit, live)
+        summary = scrape_company(
+            company,
+            config.title_match,
+            args.limit,
+            live,
+            with_descriptions=args.descriptions,
+        )
         total_new += summary["new"]
         if summary["error"]:
             any_error = True
@@ -200,7 +292,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(
                 f"  {company.name}: fetched {summary['fetched']}, "
-                f"data-role {summary['data_role']}, new {summary['new']}, "
+                f"data-role {summary['data_role']}, "
+                f"descriptions {summary['descriptions']} "
+                f"(failed {summary['desc_failed']}), "
+                f"new {summary['new']}, "
                 f"already-stored {summary['skipped']}"
             )
     print(f"Done. New rows staged: {total_new} (live={live}).")
