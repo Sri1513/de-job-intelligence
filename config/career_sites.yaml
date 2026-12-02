@@ -75,17 +75,21 @@ companies:
   - name: "Starbucks"
     slug: "starbucks"
     ats: "eightfold"
-    enabled: false
+    enabled: true
     search_text: "Data Engineer"
     rate_limit_seconds: 5
     params:
+      # Verified 2026-12-02: the site itself calls
+      # GET https://starbucks.eightfold.ai/api/pcsx/search?domain=starbucks.com&query=...&start=0
+      # (public, no auth). Page size is a hard 10; details at
+      # /api/pcsx/position_details?domain=starbucks.com&position_id=<id>.
       tenant: "starbucks"
+      domain: "starbucks.com"
     comment: >-
-      PENDING (2026-12-01): career site is Eightfold AI (starbucks.eightfold.ai).
-      The page is a JS app; no public JSON search API was located in the static
-      assets (JS bundles carry no /api/ search path). Needs a browser-network
-      inspection to find the XHR search endpoint before the adapter can be built.
-      Do not enable until an adapter exists.
+      LIVE (2026-12-02): Eightfold adapter built; search + position_details
+      verified live — 28 hits for "Data Engineer", 10 per page, full JD
+      (48,285 chars HTML) on the Seattle Sr DE. The old /api/apply/v2/jobs
+      endpoint 403s on some tenants and is not used.
 
   - name: "Herc Rentals"
     slug: "herc-rentals"
