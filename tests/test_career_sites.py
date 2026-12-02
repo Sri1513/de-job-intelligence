@@ -7,6 +7,7 @@ normalization (fixture = the real Intel CXS response shape, verified
 rate-limit backoff, and the stage_raw_jobs allow_provided_job_id flag.
 No live network, no live DB: HTTP is mocked, the DB is a FakeCursor.
 """
+import json
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -27,8 +28,16 @@ from src.ingestion.career_sites import (  # noqa: E402
 from src.ingestion.career_sites.base import career_job_id  # noqa: E402
 from src.ingestion.career_sites.workday import (  # noqa: E402
     WorkdayAdapter,
+    _html_to_text,
     _parse_posted_on,
     _req_id_from_path,
+)
+
+# Real Workday job-details response, fetched live 2026-12-02 (Intel
+# JR0283881) and saved as a fixture — tests never hit the live API.
+_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "career_sites"
+INTEL_JOB_DETAILS = json.loads(
+    (_FIXTURES / "intel_job_JR0283881_details.json").read_text(encoding="utf-8")
 )
 
 # --- Fixture: real Intel CXS response shape (verified 2026-12-01) --------
@@ -435,7 +444,8 @@ def test_scrape_company_dedup_live(monkeypatch):
 
     monkeypatch.setattr(run_career_site_scrape, "stage_raw_jobs", _fake_stage)
     summary = run_career_site_scrape.scrape_company(
-        _company(), ("data engineer", "data scientist"), limit=20, live=True
+        _company(), ("data engineer", "data scientist"), limit=20, live=True,
+        with_descriptions=False,
     )
     assert summary["fetched"] == 3
     # "Director of Data Governance and Operations" matches none of the
@@ -467,7 +477,8 @@ def test_scrape_company_stages_new(monkeypatch):
 
     monkeypatch.setattr(run_career_site_scrape, "stage_raw_jobs", _fake_stage)
     summary = run_career_site_scrape.scrape_company(
-        _company(), ("data engineer", "data scientist"), limit=20, live=True
+        _company(), ("data engineer", "data scientist"), limit=20, live=True,
+        with_descriptions=False,
     )
     assert summary["new"] == 1
     assert summary["skipped"] == 0
@@ -486,7 +497,8 @@ def test_scrape_company_dry_run_writes_nothing(monkeypatch):
         lambda: (_ for _ in ()).throw(AssertionError("dry-run must not touch the DB")),
     )
     summary = run_career_site_scrape.scrape_company(
-        _company(), ("data engineer", "data scientist"), limit=20, live=False
+        _company(), ("data engineer", "data scientist"), limit=20, live=False,
+        with_descriptions=False,
     )
     assert summary["error"] is None
     assert summary["new"] == 1  # would-be new (not deduped in dry-run)
@@ -571,3 +583,245 @@ def test_stage_ignores_provided_job_id_by_default(monkeypatch):
     # slugify strips "/" (not a separator), so "Data Scientist/Statistician"
     # becomes "data-scientiststatistician".
     assert inserted.startswith("intel-data-scientiststatistician-")
+
+
+# --- job-details fetch + description enrichment ---------------------------
+
+
+def _intel_detail_text():
+    """Real Intel JD text from the saved live fixture (no network)."""
+    html = INTEL_JOB_DETAILS["jobPostingInfo"]["jobDescription"]
+    return _html_to_text(html)
+
+
+def _job_with_external_path():
+    return {
+        "job_id": "career-intel-JR0283881",
+        "title": "Data Scientist/Statistician",
+        "company": "Intel",
+        "location": "2 Locations",
+        "job_url": "https://intel.wd1.myworkdayjobs.com/job/US-Arizona-Phoenix/Data-Scientist-Statistician_JR0283881",
+        "source": "career-site",
+        "description": "",
+        "date_posted": None,
+        "metadata": {
+            "req_id": "JR0283881",
+            "external_path": "/job/US-Arizona-Phoenix/Data-Scientist-Statistician_JR0283881",
+        },
+    }
+
+
+def test_html_to_text_strips_tags_and_nbsp():
+    text = _html_to_text(
+        "<h1>Job Details:</h1><p>Work with Python&nbsp;and SQL.</p>"
+        "<ul><li>Build models</li><li>Ship them</li></ul>"
+    )
+    assert "<" not in text and ">" not in text
+    assert "\xa0" not in text
+    assert "Python and SQL" in text
+    assert "Build models" in text
+    assert _html_to_text("") == ""
+    assert _html_to_text("   ") == ""
+
+
+def test_workday_fetch_description(monkeypatch):
+    # The fixture IS the real live response (saved 2026-12-02); the mock
+    # only stands in for the network.
+    monkeypatch.setattr(
+        "src.ingestion.career_sites.base.time.sleep", lambda s: None
+    )
+    adapter = WorkdayAdapter(_company(rate_limit_seconds=0))
+    adapter.session = MagicMock()
+    adapter.session.get.return_value = _resp(200, INTEL_JOB_DETAILS)
+    text = adapter.fetch_description(_job_with_external_path())
+    assert len(text) > 1000  # real JD, not a placeholder
+    assert "<" not in text and ">" not in text
+    assert "statistics" in text.lower()
+    assert "Python" in text
+    url = adapter.session.get.call_args.args[0]
+    assert url == (
+        "https://intel.wd1.myworkdayjobs.com/wday/cxs/intel/External"
+        "/job/US-Arizona-Phoenix/Data-Scientist-Statistician_JR0283881"
+    )
+
+
+def test_workday_fetch_description_empty_on_http_error(monkeypatch):
+    monkeypatch.setattr(
+        "src.ingestion.career_sites.base.time.sleep", lambda s: None
+    )
+    adapter = WorkdayAdapter(_company(rate_limit_seconds=0))
+    adapter.session = MagicMock()
+    error = _resp(404, {"errorCode": "S21"})
+    error.raise_for_status.side_effect = RuntimeError("404 Client Error")
+    adapter.session.get.return_value = error
+    # Fail-open: "" (never raises) — the row stages with a placeholder.
+    assert adapter.fetch_description(_job_with_external_path()) == ""
+
+
+def test_workday_fetch_description_no_external_path():
+    adapter = WorkdayAdapter(_company())
+    job = _job_with_external_path()
+    job["metadata"] = {"req_id": "JR0283881"}
+    assert adapter.fetch_description(job) == ""
+
+
+def test_workday_fetch_description_empty_job_description(monkeypatch):
+    monkeypatch.setattr(
+        "src.ingestion.career_sites.base.time.sleep", lambda s: None
+    )
+    adapter = WorkdayAdapter(_company(rate_limit_seconds=0))
+    adapter.session = MagicMock()
+    adapter.session.get.return_value = _resp(
+        200, {"jobPostingInfo": {"id": "x", "jobDescription": ""}}
+    )
+    assert adapter.fetch_description(_job_with_external_path()) == ""
+
+
+def test_enrich_descriptions_real_jd_extracts_skills(monkeypatch):
+    # Real JD text + real extractor: proves the wiring end to end.
+    text = _intel_detail_text()
+    assert len(text) > 1000
+    fake_adapter = MagicMock()
+    fake_adapter.fetch_description.return_value = text
+    job = _job_with_external_path()
+    counts = run_career_site_scrape.enrich_descriptions(fake_adapter, [job])
+    assert counts == {"described": 1, "failed": 0}
+    assert job["description"] == text
+    skills = job["metadata"]["jd_skill_ids"]
+    assert isinstance(skills, list) and skills
+    assert "python" in skills
+    assert "sql" in skills
+
+
+def test_enrich_descriptions_fail_open_per_job():
+    fake_adapter = MagicMock()
+    fake_adapter.fetch_description.side_effect = [
+        RuntimeError("ATS down"),
+        "x" * 200,  # real enough for _is_real_description (>= 150 chars)
+    ]
+    jobs = [_job_with_external_path(), _job_with_external_path()]
+    jobs[1]["job_id"] = "career-intel-JR0284841"
+    counts = run_career_site_scrape.enrich_descriptions(fake_adapter, jobs)
+    assert counts == {"described": 1, "failed": 1}
+    # Failed job: never dropped, keeps placeholder-bound state.
+    assert jobs[0]["description"] == ""
+    assert jobs[0]["metadata"]["jd_skill_ids"] == []
+    # Other job: enriched normally.
+    assert jobs[1]["description"] == "x" * 200
+    assert jobs[1]["metadata"]["jd_skill_ids"] == []  # "xxx..." has no skills
+
+
+def test_enrich_descriptions_short_text_is_not_real():
+    fake_adapter = MagicMock()
+    fake_adapter.fetch_description.return_value = "Too short"
+    job = _job_with_external_path()
+    counts = run_career_site_scrape.enrich_descriptions(fake_adapter, [job])
+    assert counts == {"described": 0, "failed": 1}
+    assert job["description"] == ""
+    assert job["metadata"]["jd_skill_ids"] == []
+
+
+def test_scrape_company_no_descriptions_skips_fetch(monkeypatch):
+    fake_adapter = MagicMock()
+    fake_adapter.scrape.return_value = _fake_adapter_jobs()
+    monkeypatch.setattr(
+        run_career_site_scrape, "get_adapter", lambda company: fake_adapter
+    )
+    summary = run_career_site_scrape.scrape_company(
+        _company(), ("data engineer", "data scientist"), limit=20, live=False,
+        with_descriptions=False,
+    )
+    assert summary["error"] is None
+    assert summary["descriptions"] == 0
+    assert summary["desc_failed"] == 0
+    fake_adapter.fetch_description.assert_not_called()
+
+
+def test_scrape_company_with_descriptions_stages_skills(monkeypatch):
+    fake_adapter = MagicMock()
+    fake_adapter.scrape.return_value = _fake_adapter_jobs()
+    fake_adapter.fetch_description.return_value = _intel_detail_text()
+    monkeypatch.setattr(
+        run_career_site_scrape, "get_adapter", lambda company: fake_adapter
+    )
+    cursor = FakeCursor(existing_ids=set())
+    monkeypatch.setattr(
+        run_career_site_scrape,
+        "get_db_connection",
+        lambda: FakeConnection(cursor),
+    )
+    staged = {}
+
+    def _fake_stage(conn, jobs, **kw):
+        staged["jobs"] = jobs
+        return {"saved": len(jobs), "skipped": 0, "updated": 0}
+
+    monkeypatch.setattr(run_career_site_scrape, "stage_raw_jobs", _fake_stage)
+    summary = run_career_site_scrape.scrape_company(
+        _company(), ("data engineer", "data scientist"), limit=20, live=True,
+        with_descriptions=True,
+    )
+    assert summary["new"] == 1
+    assert summary["descriptions"] == 1
+    assert summary["desc_failed"] == 0
+    job = staged["jobs"][0]
+    assert len(job["description"]) > 1000
+    assert "python" in job["metadata"]["jd_skill_ids"]
+    assert fake_adapter.fetch_description.call_count == 1  # only data-role jobs
+
+
+def test_main_no_descriptions_flag(tmp_path, monkeypatch, capsys):
+    path = _write_config(
+        tmp_path,
+        "title_match: ['data scientist']\n"
+        "companies:\n"
+        "  - {name: Intel, slug: intel, ats: workday}\n",
+    )
+    fake_adapter = MagicMock()
+    fake_adapter.scrape.return_value = _fake_adapter_jobs()
+    monkeypatch.setattr(
+        run_career_site_scrape, "get_adapter", lambda company: fake_adapter
+    )
+    rc = run_career_site_scrape.main(
+        ["--config", str(path), "--dry-run", "--no-descriptions"]
+    )
+    assert rc == 0
+    fake_adapter.fetch_description.assert_not_called()
+    assert "descriptions 0" in capsys.readouterr().out
+
+
+def test_workday_transient_read_error_retries(monkeypatch):
+    # IncompleteRead on a truncated chunked body (seen live on Workday
+    # job-details through the egress proxy) must retry, not fail.
+    import requests
+
+    monkeypatch.setattr(
+        "src.ingestion.career_sites.base.time.sleep", lambda s: None
+    )
+    adapter = WorkdayAdapter(_company(rate_limit_seconds=0))
+    adapter.session = MagicMock()
+    broken = _resp(200, INTEL_JOB_DETAILS)
+    broken.json.side_effect = requests.exceptions.ChunkedEncodingError(
+        "Connection broken: IncompleteRead(6667 bytes read)"
+    )
+    good = _resp(200, INTEL_JOB_DETAILS)
+    adapter.session.get.side_effect = [broken, good]
+    text = adapter.fetch_description(_job_with_external_path())
+    assert len(text) > 1000
+    assert adapter.session.get.call_count == 2
+
+
+def test_workday_transient_error_gives_up(monkeypatch):
+    import requests
+
+    monkeypatch.setattr(
+        "src.ingestion.career_sites.base.time.sleep", lambda s: None
+    )
+    adapter = WorkdayAdapter(_company(rate_limit_seconds=0))
+    adapter.session = MagicMock()
+    adapter.session.get.side_effect = requests.exceptions.ConnectionError(
+        "Connection reset"
+    )
+    # Fail-open at the fetch_description level: "" after retries exhausted.
+    assert adapter.fetch_description(_job_with_external_path()) == ""
+    assert adapter.session.get.call_count == 6  # initial + 5 retries

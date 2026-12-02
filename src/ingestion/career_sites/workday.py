@@ -36,12 +36,19 @@ Notes:
   display) with the raw string kept in metadata["posted_on_raw"].
   Anything unparseable yields a NULL posted date (fail-open, per the
   posted-date rules in src/ingestion/posted_date.py).
-- Search results carry NO job description. Rows stage with the pipeline's
-  placeholder description until a real description heals them (same as
-  email-alert rows); the watch only needs title/company/location/posted.
+- Search results carry NO job description. The full description comes
+  from the job-details endpoint (see fetch_description): a GET on
+  /wday/cxs/{tenant}/{site} + the listing's externalPath, which returns
+  {"jobPostingInfo": {"jobDescription": "<html>..."}}. Verified live
+  2026-12-02 for Intel (JR0283881) and Capital One. The runner fetches
+  it per data-role job and extracts jd_skill_ids from it.
 """
+import html as html_lib
 import logging
+import re
 from datetime import date
+
+from bs4 import BeautifulSoup
 
 from src.ingestion.career_sites.base import CareerSiteAdapter, career_job_id
 from src.ingestion.posted_date import parse_posted_date
@@ -117,8 +124,60 @@ class WorkdayAdapter(CareerSiteAdapter):
                 "ats": "workday",
                 "posted_on_raw": raw.get("postedOn") or "",
                 "locations_text": raw.get("locationsText") or "",
+                # Needed to build the job-details URL in fetch_description.
+                "external_path": raw.get("externalPath") or "",
             },
         }
+
+    def fetch_job_details_raw(self, job: dict) -> dict:
+        """GET the public CXS job-details JSON for one normalized job.
+
+        URL: {base}/wday/cxs/{tenant}/{site} + externalPath, where
+        externalPath is the listing's "/job/<Location>/<Title>_<REQ_ID>".
+        Verified live 2026-12-02 (Intel JR0283881, Capital One R1004392):
+        returns {"jobPostingInfo": {"id": ..., "title": ...,
+        "jobDescription": "<html>..."}}. Raises on HTTP failure — the
+        caller (fetch_description) turns that into "" (fail-open).
+        """
+        meta = job.get("metadata") or {}
+        ext = (meta.get("external_path") or "").strip()
+        if not ext.startswith("/job/"):
+            raise ValueError(
+                f"{self.company.name} job {job.get('job_id')} has no "
+                f"external_path to fetch details for: {ext!r}"
+            )
+        url = f"{self.base_url}/wday/cxs/{self.tenant}/{self.site}{ext}"
+        return self._get_json(url)
+
+    def fetch_description(self, job: dict) -> str:
+        """Full job-description TEXT for one normalized job, or "".
+
+        Fail-open by design: ANY failure (no external_path, 404, 429
+        exhausted, timeout, missing/empty jobDescription) logs a warning
+        and returns "" — the row then stages with the pipeline placeholder
+        and is never dropped.
+        """
+        try:
+            data = self.fetch_job_details_raw(job)
+        except Exception as exc:  # noqa: BLE001 - fail-open per job
+            logger.warning(
+                "Could not fetch description for %s job %s: %s",
+                self.company.name,
+                job.get("job_id"),
+                exc,
+            )
+            return ""
+        info = data.get("jobPostingInfo") or {}
+        html = info.get("jobDescription") or ""
+        text = _html_to_text(html)
+        if not text.strip():
+            logger.warning(
+                "Empty jobDescription for %s job %s",
+                self.company.name,
+                job.get("job_id"),
+            )
+            return ""
+        return text
 
 
 def _req_id_from_path(external_path: str) -> str:
@@ -143,3 +202,23 @@ def _parse_posted_on(posted_on: str) -> date | None:
         text = text[len("posted ") :]
     text = text.replace("+", "")
     return parse_posted_date(text)
+
+
+def _html_to_text(html: str) -> str:
+    """Workday jobDescription HTML -> plain text for scoring/extraction.
+
+    Block elements become line breaks (so section headers survive for
+    the skill extractor's section weighting); entities are unescaped;
+    runs of whitespace collapse. Returns "" for empty input.
+    """
+    if not html or not html.strip():
+        return ""
+    soup = BeautifulSoup(html, "html.parser")
+    text = soup.get_text(separator="\n")
+    text = html_lib.unescape(text)
+    # &nbsp; unescapes to \xa0, which the whitespace collapse below does
+    # not match — normalize it to a plain space first.
+    text = text.replace("\xa0", " ")
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n\n", text)
+    return text.strip()
