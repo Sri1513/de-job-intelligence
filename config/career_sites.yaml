@@ -1,0 +1,102 @@
+# config/career_sites.yaml — career-site scraper configuration.
+#
+# THE single source of truth for which companies the career-site scraper
+# watches. Adding a company = adding ONE entry here. No code changes.
+# Adding a NEW ATS (e.g. Eightfold, Greenhouse) = one adapter file under
+# src/ingestion/career_sites/ + one line in its registry.
+#
+# Top level:
+#   title_match   Title keywords (case-insensitive substring) that count as
+#                 a data role. ATS searches are broad keyword matches (Intel
+#                 returns ~800 hits for "Data Engineer", mostly unrelated
+#                 engineering roles), so only titles matching one of these
+#                 phrases are staged. Mirrors the watch's title_match list.
+#   companies     One entry per company (see fields below).
+#
+# Fields per company:
+#   name                Display name (also the `company` stored in saved_jobs).
+#   slug                URL-safe short name; used in job_ids (career-<slug>-<req-id>).
+#   ats                 Adapter key: workday | eightfold | greenhouse | lever | icims | ...
+#                       Must match a registered adapter when enabled: true.
+#   enabled             false = skipped by the runner (adapter pending, site
+#                       blocked, or company paused). The entry stays so the
+#                       company can be flipped on later with one word.
+#   search_text         Keyword sent to the site's search (usually "Data Engineer").
+#   rate_limit_seconds  Minimum seconds between HTTP requests to this site.
+#                       Workday 429s on rapid repeats (verified 2026-12-01),
+#                       so keep this >= 5 for Workday.
+#   params              ATS-specific parameters (see each adapter's docstring).
+#   comment             Optional free text (why disabled, what is pending, ...).
+#
+# All endpoints used must be PUBLIC (no login, no API key, no credentials).
+# If an ATS needs auth, do not add it here — report it instead.
+
+title_match:
+  - "data engineer"
+  - "data analyst"
+  - "data scientist"
+  - "analytics engineer"
+  - "data platform"
+  - "data architect"
+  - "etl"
+  - "business intelligence"
+  - "bi engineer"
+  - "data engineering"
+
+companies:
+  - name: "Capital One"
+    slug: "capital-one"
+    ats: "workday"
+    enabled: true
+    search_text: "Data Engineer"
+    rate_limit_seconds: 5
+    params:
+      # Verified 2026-12-01: the apply link on capitalonecareers.com points at
+      # capitalone.wd12.myworkdayjobs.com/Capital_One — wd12, site Capital_One.
+      tenant: "capitalone"
+      host: "wd12"
+      site: "Capital_One"
+
+  - name: "Intel"
+    slug: "intel"
+    ats: "workday"
+    enabled: true
+    search_text: "Data Engineer"
+    rate_limit_seconds: 5
+    params:
+      # Verified 2026-12-01: POST https://intel.wd1.myworkdayjobs.com/wday/cxs/intel/External/jobs
+      # returns public listings with no auth. Note the search is a broad keyword
+      # match (805 hits for "Data Engineer", mostly unrelated engineering roles),
+      # so the runner keeps only data-role titles.
+      tenant: "intel"
+      host: "wd1"
+      site: "External"
+
+  - name: "Starbucks"
+    slug: "starbucks"
+    ats: "eightfold"
+    enabled: false
+    search_text: "Data Engineer"
+    rate_limit_seconds: 5
+    params:
+      tenant: "starbucks"
+    comment: >-
+      PENDING (2026-12-01): career site is Eightfold AI (starbucks.eightfold.ai).
+      The page is a JS app; no public JSON search API was located in the static
+      assets (JS bundles carry no /api/ search path). Needs a browser-network
+      inspection to find the XHR search endpoint before the adapter can be built.
+      Do not enable until an adapter exists.
+
+  - name: "Herc Rentals"
+    slug: "herc-rentals"
+    ats: "unknown"
+    enabled: false
+    search_text: "Data Engineer"
+    rate_limit_seconds: 5
+    params: {}
+    comment: >-
+      PENDING (2026-12-01): careers.hercrentals.com is behind Cloudflare bot
+      protection — plain HTTP gets an "Attention Required" challenge page, so the
+      ATS could not even be identified from the page. Needs a browser inspection
+      to identify the ATS and find a public API. Do not enable until an adapter
+      exists.

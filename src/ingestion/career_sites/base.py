@@ -1,0 +1,172 @@
+# src/ingestion/career_sites/base.py
+"""Base types for the config-driven career-site scraper.
+
+One adapter per ATS (Workday, Eightfold, ...). One config entry per company.
+Adding a company on an existing ATS = config only. Adding a new ATS = one
+adapter file + one line in the registry (src/ingestion/career_sites/__init__.py).
+
+Adapters fetch PUBLIC listings only — no login, no API key, no credentials.
+If an ATS needs auth, do not write an adapter for it; report it instead.
+"""
+import logging
+import re
+import time
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from typing import Any
+
+import requests
+
+logger = logging.getLogger("de-job-intelligence.career_sites")
+
+# Identifies the platform in every request. Polite scraping means saying
+# who you are; a browser-mimicking UA would hide that.
+USER_AGENT = (
+    "de-job-intelligence career-site-scraper/1.0 "
+    "(personal job search; +https://sriomkar.com)"
+)
+
+# 429 backoff: first retry after rate_limit_seconds * 2, doubling each time.
+_MAX_429_RETRIES = 5
+
+
+@dataclass
+class CompanyConfig:
+    """One entry from config/career_sites.yaml."""
+
+    name: str
+    slug: str
+    ats: str
+    enabled: bool = True
+    search_text: str = "Data Engineer"
+    rate_limit_seconds: float = 5.0
+    params: dict[str, Any] = field(default_factory=dict)
+    comment: str = ""
+
+
+def _slugify(value: str) -> str:
+    slug = (value or "unknown").lower().strip()
+    slug = re.sub(r"[^a-z0-9]+", "-", slug)
+    return slug.strip("-") or "unknown"
+
+
+class CareerSiteAdapter(ABC):
+    """One ATS. fetch() returns raw postings; normalize() maps one raw
+    posting to the common job dict stage_raw_jobs expects."""
+
+    #: registry key (must match the `ats` value in career_sites.yaml)
+    ats_name: str = ""
+    #: ATS-specific params the adapter requires (validated in __init__)
+    required_params: tuple[str, ...] = ()
+
+    def __init__(self, company: CompanyConfig) -> None:
+        self.company = company
+        missing = [p for p in self.required_params if not company.params.get(p)]
+        if missing:
+            raise ValueError(
+                f"{self.__class__.__name__} for company '{company.name}' "
+                f"is missing required params: {', '.join(missing)}"
+            )
+        self.session = requests.Session()
+        self.session.headers.update(
+            {"User-Agent": USER_AGENT, "Accept": "application/json"}
+        )
+
+    @abstractmethod
+    def fetch(self, search_text: str, limit: int) -> list[dict]:
+        """Fetch up to `limit` raw postings matching `search_text`."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def normalize(self, raw: dict) -> dict:
+        """Map one raw posting to the common job dict.
+
+        Must set job_id to a STABLE req-ID-based value
+        (career-<company-slug>-<req-id>). Never rely on generate_job_id:
+        it hashes company:title only, so two roles with the same title at
+        the same company (e.g. two Capital One Data Engineer 5 postings)
+        would collide into one row.
+        """
+        raise NotImplementedError
+
+    def scrape(self, search_text: str, limit: int) -> list[dict]:
+        """fetch() + normalize(), skipping raw postings that fail to
+        normalize (logged, never fatal — one bad posting must not kill
+        the whole company run)."""
+        jobs: list[dict] = []
+        for raw in self.fetch(search_text, limit):
+            try:
+                jobs.append(self.normalize(raw))
+            except Exception as exc:  # noqa: BLE001 - per-posting fail-open
+                logger.warning(
+                    "Skipping un-normalizable %s posting %r: %s",
+                    self.company.name,
+                    raw,
+                    exc,
+                )
+        return jobs
+
+    # -- polite HTTP ---------------------------------------------------
+    def _post_json(self, url: str, payload: dict) -> dict:
+        """POST JSON with rate limiting + 429 backoff.
+
+        Sleeps rate_limit_seconds before every request (Workday 429s on
+        rapid repeats — verified 2026-12-01). On 429, backs off
+        exponentially (respecting Retry-After when present) up to
+        _MAX_429_RETRIES, then raises.
+        """
+        delay = max(float(self.company.rate_limit_seconds), 0.0)
+        for attempt in range(_MAX_429_RETRIES + 1):
+            time.sleep(delay)
+            response = self.session.post(url, json=payload, timeout=30)
+            if response.status_code != 429:
+                response.raise_for_status()
+                return response.json()
+            retry_after = response.headers.get("Retry-After")
+            wait = float(retry_after) if retry_after else delay * (2**attempt)
+            logger.warning(
+                "429 from %s (attempt %d/%d); waiting %.0fs",
+                url,
+                attempt + 1,
+                _MAX_429_RETRIES,
+                wait,
+            )
+            time.sleep(wait)
+        raise RuntimeError(
+            f"Still rate-limited (429) by {url} after {_MAX_429_RETRIES} retries"
+        )
+
+    def _get_json(self, url: str, params: dict | None = None) -> dict:
+        """GET JSON with the same rate limiting + 429 backoff as _post_json."""
+        delay = max(float(self.company.rate_limit_seconds), 0.0)
+        for attempt in range(_MAX_429_RETRIES + 1):
+            time.sleep(delay)
+            response = self.session.get(url, params=params, timeout=30)
+            if response.status_code != 429:
+                response.raise_for_status()
+                return response.json()
+            retry_after = response.headers.get("Retry-After")
+            wait = float(retry_after) if retry_after else delay * (2**attempt)
+            logger.warning(
+                "429 from %s (attempt %d/%d); waiting %.0fs",
+                url,
+                attempt + 1,
+                _MAX_429_RETRIES,
+                wait,
+            )
+            time.sleep(wait)
+        raise RuntimeError(
+            f"Still rate-limited (429) by {url} after {_MAX_429_RETRIES} retries"
+        )
+
+
+def career_job_id(company_slug: str, req_id: str) -> str:
+    """Stable job_id for a career-site posting.
+
+    Includes the company's own requisition ID, so two roles with the
+    same title at the same company stay distinct rows. The company slug
+    is lowercased; the req ID keeps its original case (Workday req IDs
+    are uppercase: JR0283881, R1005697) so the ID matches the posting URL.
+    """
+    clean_req = re.sub(r"[^A-Za-z0-9]+", "-", (req_id or "").strip()).strip("-")
+    return f"career-{_slugify(company_slug)}-{clean_req or 'unknown'}"
