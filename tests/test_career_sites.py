@@ -3,8 +3,10 @@
 
 Covers: config loading (valid + invalid), Workday response parsing and
 normalization (fixture = the real Intel CXS response shape, verified
-2026-12-01), job_id uniqueness, posted-date parsing, runner dedup,
-rate-limit backoff, and the stage_raw_jobs allow_provided_job_id flag.
+2026-12-01), Eightfold response parsing and normalization (fixtures =
+the real Starbucks PCSX responses, verified 2026-12-02), job_id
+uniqueness, posted-date parsing, runner dedup, rate-limit backoff, and
+the stage_raw_jobs allow_provided_job_id flag.
 No live network, no live DB: HTTP is mocked, the DB is a FakeCursor.
 """
 import json
@@ -26,6 +28,10 @@ from src.ingestion.career_sites import (  # noqa: E402
     load_career_sites_config,
 )
 from src.ingestion.career_sites.base import career_job_id  # noqa: E402
+from src.ingestion.career_sites.eightfold import (  # noqa: E402
+    EightfoldAdapter,
+    _posted_date,
+)
 from src.ingestion.career_sites.workday import (  # noqa: E402
     WorkdayAdapter,
     _html_to_text,
@@ -38,6 +44,20 @@ from src.ingestion.career_sites.workday import (  # noqa: E402
 _FIXTURES = Path(__file__).resolve().parent / "fixtures" / "career_sites"
 INTEL_JOB_DETAILS = json.loads(
     (_FIXTURES / "intel_job_JR0283881_details.json").read_text(encoding="utf-8")
+)
+
+# Real Eightfold PCSX search + position-details responses, fetched live
+# 2026-12-02 (Starbucks) and saved as fixtures — tests never hit the
+# live API. Search: 28 hits for "Data Engineer", 10 per page.
+STARBUCKS_SEARCH = json.loads(
+    (_FIXTURES / "starbucks_search_data_engineer.json").read_text(
+        encoding="utf-8"
+    )
+)
+STARBUCKS_JOB_DETAILS = json.loads(
+    (_FIXTURES / "starbucks_job_481079590281_details.json").read_text(
+        encoding="utf-8"
+    )
 )
 
 # --- Fixture: real Intel CXS response shape (verified 2026-12-01) --------
@@ -825,3 +845,259 @@ def test_workday_transient_error_gives_up(monkeypatch):
     # Fail-open at the fetch_description level: "" after retries exhausted.
     assert adapter.fetch_description(_job_with_external_path()) == ""
     assert adapter.session.get.call_count == 6  # initial + 5 retries
+
+
+# --- Eightfold parsing / normalization -----------------------------------
+
+# Real Eightfold PCSX search response, fetched live 2026-12-02
+# (Starbucks "Data Engineer"): 28 hits, 10 positions on the page.
+# The fixture's first position is a Nashville Data Engineer Lead.
+
+
+def _starbucks_company(**overrides):
+    base = {
+        "name": "Starbucks",
+        "slug": "starbucks",
+        "ats": "eightfold",
+        "enabled": True,
+        "search_text": "Data Engineer",
+        "rate_limit_seconds": 5,
+        "params": {"tenant": "starbucks", "domain": "starbucks.com"},
+    }
+    base.update(overrides)
+    return CompanyConfig(**base)
+
+
+def _starbucks_job():
+    """A normalized Starbucks job, as adapter.normalize would produce
+    it for the Seattle Sr DE (position 481079590281)."""
+    return {
+        "job_id": "career-starbucks-481079590281",
+        "title": "data engineer sr- ST; Seattle, WA",
+        "company": "Starbucks",
+        "location": "Seattle, WA, US",
+        "job_url": "https://starbucks.eightfold.ai/careers/job/481079590281",
+        "source": "career-site",
+        "description": "",
+        "date_posted": "2026-11-16",
+        "metadata": {
+            "req_id": "481079590281",
+            "position_id": "481079590281",
+        },
+    }
+
+
+def _starbucks_page_2():
+    """A second search page: 10 more positions, same count (28)."""
+    positions = []
+    for i, pos in enumerate(STARBUCKS_SEARCH["data"]["positions"]):
+        clone = dict(pos)
+        clone["id"] = 481080971200 + i
+        clone["name"] = f"data engineer {i} - test"
+        positions.append(clone)
+    return {"data": {"count": 28, "positions": positions}}
+
+
+def test_get_adapter_eightfold():
+    adapter = get_adapter(_starbucks_company())
+    assert isinstance(adapter, EightfoldAdapter)
+
+
+def test_eightfold_adapter_missing_params():
+    with pytest.raises(ValueError, match="missing required params"):
+        EightfoldAdapter(_starbucks_company(params={"tenant": "starbucks"}))
+    with pytest.raises(ValueError, match="missing required params"):
+        EightfoldAdapter(_starbucks_company(params={"domain": "starbucks.com"}))
+
+
+def test_eightfold_fetch_paginates(monkeypatch):
+    monkeypatch.setattr(
+        "src.ingestion.career_sites.base.time.sleep", lambda s: None
+    )
+    adapter = EightfoldAdapter(_starbucks_company(rate_limit_seconds=0))
+    adapter.session = MagicMock()
+    adapter.session.get.side_effect = [
+        _resp(200, STARBUCKS_SEARCH),
+        _resp(200, _starbucks_page_2()),
+    ]
+    raw = adapter.fetch("Data Engineer", limit=20)
+    assert len(raw) == 20
+    assert raw[0]["id"] == 481080971197
+    assert raw[10]["id"] == 481080971200
+    calls = adapter.session.get.call_args_list
+    assert len(calls) == 2
+    assert calls[0].args[0].endswith("/api/pcsx/search")
+    assert calls[0].kwargs["params"] == {
+        "domain": "starbucks.com",
+        "query": "Data Engineer",
+        "start": 0,
+    }
+    # Page size is a hard 10: the second page starts at 10.
+    assert calls[1].kwargs["params"]["start"] == 10
+    assert calls[1].kwargs["params"]["domain"] == "starbucks.com"
+
+
+def test_eightfold_fetch_stops_at_limit(monkeypatch):
+    # limit 5 < the 10 positions on page 1: one request, 5 returned.
+    monkeypatch.setattr(
+        "src.ingestion.career_sites.base.time.sleep", lambda s: None
+    )
+    adapter = EightfoldAdapter(_starbucks_company(rate_limit_seconds=0))
+    adapter.session = MagicMock()
+    adapter.session.get.return_value = _resp(200, STARBUCKS_SEARCH)
+    raw = adapter.fetch("Data Engineer", limit=5)
+    assert len(raw) == 5
+    assert adapter.session.get.call_count == 1
+
+
+def test_eightfold_normalize_search_position():
+    adapter = EightfoldAdapter(_starbucks_company())
+    position = STARBUCKS_SEARCH["data"]["positions"][0]
+    job = adapter.normalize(position)
+    assert job["job_id"] == "career-starbucks-481080971197"
+    assert job["title"] == "data engineer lead - Nashville"
+    assert job["company"] == "Starbucks"
+    assert job["location"] == "1101 Church ST, Nashville, Tennessee, United States"
+    assert job["job_url"] == (
+        "https://starbucks.eightfold.ai/careers/job/481080971197"
+    )
+    assert job["source"] == "career-site"
+    # postedTs 1790208012 = 2026-09-24 UTC.
+    assert job["date_posted"] == "2026-09-24"
+    assert job["metadata"]["req_id"] == "481080971197"
+    assert job["metadata"]["position_id"] == "481080971197"
+    assert job["metadata"]["display_job_id"] == "260079204"
+    assert job["metadata"]["department"] == "Engineering"
+    assert job["metadata"]["work_location_option"] == "onsite"
+
+
+def test_eightfold_normalize_location_fallback():
+    adapter = EightfoldAdapter(_starbucks_company())
+    position = dict(STARBUCKS_SEARCH["data"]["positions"][0])
+    position["locations"] = []
+    job = adapter.normalize(position)
+    assert job["location"] == "Nashville, TN, US"
+    position["standardizedLocations"] = []
+    job = adapter.normalize(position)
+    assert job["location"] == "United States"
+
+
+def test_eightfold_normalize_missing_id():
+    adapter = EightfoldAdapter(_starbucks_company())
+    with pytest.raises(ValueError, match="no id"):
+        adapter.normalize({"name": "data engineer", "locations": []})
+
+
+def test_posted_date_from_ts():
+    # postedTs 1794846954 = 2026-11-16 UTC (the Seattle Sr DE details).
+    assert _posted_date({"postedTs": 1794846954}) == "2026-11-16"
+    # Falls back to creationTs when postedTs is absent.
+    assert _posted_date({"creationTs": 1790200880}) == "2026-09-23"
+    assert _posted_date({}) is None
+    assert _posted_date({"postedTs": "not-a-timestamp"}) is None
+
+
+def test_eightfold_fetch_description(monkeypatch):
+    # The fixture IS the real live response (saved 2026-12-02); the mock
+    # only stands in for the network.
+    monkeypatch.setattr(
+        "src.ingestion.career_sites.base.time.sleep", lambda s: None
+    )
+    adapter = EightfoldAdapter(_starbucks_company(rate_limit_seconds=0))
+    adapter.session = MagicMock()
+    adapter.session.get.return_value = _resp(200, STARBUCKS_JOB_DETAILS)
+    text = adapter.fetch_description(_starbucks_job())
+    assert len(text) > 1000  # real JD, not a placeholder
+    assert "<" not in text and ">" not in text
+    assert "Starbucks" in text
+    assert "data engineer" in text.lower()
+    assert "SQL" in text
+    url = adapter.session.get.call_args.args[0]
+    assert url == "https://starbucks.eightfold.ai/api/pcsx/position_details"
+    params = adapter.session.get.call_args.kwargs["params"]
+    assert params == {"domain": "starbucks.com", "position_id": "481079590281"}
+
+
+def test_eightfold_fetch_description_empty_on_http_error(monkeypatch):
+    monkeypatch.setattr(
+        "src.ingestion.career_sites.base.time.sleep", lambda s: None
+    )
+    adapter = EightfoldAdapter(_starbucks_company(rate_limit_seconds=0))
+    adapter.session = MagicMock()
+    error = _resp(404, {"status": 404, "error": "not found"})
+    error.raise_for_status.side_effect = RuntimeError("404 Client Error")
+    adapter.session.get.return_value = error
+    # Fail-open: "" (never raises) — the row stages with a placeholder.
+    assert adapter.fetch_description(_starbucks_job()) == ""
+
+
+def test_eightfold_fetch_description_no_position_id():
+    adapter = EightfoldAdapter(_starbucks_company())
+    job = _starbucks_job()
+    job["metadata"] = {"req_id": "481079590281"}
+    assert adapter.fetch_description(job) == ""
+
+
+def test_eightfold_fetch_description_empty_job_description(monkeypatch):
+    monkeypatch.setattr(
+        "src.ingestion.career_sites.base.time.sleep", lambda s: None
+    )
+    adapter = EightfoldAdapter(_starbucks_company(rate_limit_seconds=0))
+    adapter.session = MagicMock()
+    adapter.session.get.return_value = _resp(
+        200, {"data": {"id": "481079590281", "jobDescription": ""}}
+    )
+    assert adapter.fetch_description(_starbucks_job()) == ""
+
+
+def test_eightfold_429_then_success(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(
+        "src.ingestion.career_sites.base.time.sleep", lambda s: sleeps.append(s)
+    )
+    adapter = EightfoldAdapter(_starbucks_company(rate_limit_seconds=5))
+    adapter.session = MagicMock()
+    adapter.session.get.side_effect = [
+        _resp(429, headers={}),
+        _resp(429, headers={"Retry-After": "7"}),
+        # count=1 so the single position completes the run.
+        _resp(
+            200,
+            {"data": {"count": 1, "positions": [STARBUCKS_SEARCH["data"]["positions"][0]]}},
+        ),
+    ]
+    raw = adapter.fetch("Data Engineer", limit=20)
+    assert len(raw) == 1
+    assert adapter.session.get.call_count == 3
+    assert max(sleeps) >= 7
+    assert 7.0 in sleeps  # Retry-After honored
+
+
+def test_eightfold_429_gives_up(monkeypatch):
+    monkeypatch.setattr(
+        "src.ingestion.career_sites.base.time.sleep", lambda s: None
+    )
+    adapter = EightfoldAdapter(_starbucks_company(rate_limit_seconds=0))
+    adapter.session = MagicMock()
+    adapter.session.get.return_value = _resp(429, headers={})
+    with pytest.raises(RuntimeError, match="Still rate-limited"):
+        adapter.fetch("Data Engineer", limit=20)
+    assert adapter.session.get.call_count == 6  # initial + 5 retries
+
+
+def test_config_starbucks_enabled_live():
+    # The real repo config: Starbucks must be enabled on the Eightfold
+    # adapter (this is the flip this branch makes — it must not regress).
+    config_path = (
+        Path(__file__).resolve().parents[1] / "config" / "career_sites.yaml"
+    )
+    config = load_career_sites_config(config_path)
+    starbucks = [c for c in config.companies if c.slug == "starbucks"]
+    assert len(starbucks) == 1
+    company = starbucks[0]
+    assert company.enabled is True
+    assert company.ats == "eightfold"
+    assert company.params["tenant"] == "starbucks"
+    assert company.params["domain"] == "starbucks.com"
+    # And the adapter must actually resolve for it.
+    assert isinstance(get_adapter(company), EightfoldAdapter)

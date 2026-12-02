@@ -10,10 +10,12 @@ from src.ingestion.career_sites.config import (
     CareerSitesConfig,
     load_career_sites_config,
 )
+from src.ingestion.career_sites.eightfold import EightfoldAdapter
 from src.ingestion.career_sites.workday import WorkdayAdapter
 
 ADAPTERS: dict[str, type[CareerSiteAdapter]] = {
     WorkdayAdapter.ats_name: WorkdayAdapter,
+    EightfoldAdapter.ats_name: EightfoldAdapter,
 }
 
 
@@ -38,6 +40,7 @@ __all__ = [
     "CareerSiteAdapter",
     "CareerSitesConfig",
     "CompanyConfig",
+    "EightfoldAdapter",
     "WorkdayAdapter",
     "get_adapter",
     "load_career_sites_config",

@@ -11,7 +11,7 @@ burning tokens on browser checks.
 |---|---|---|
 | Capital One | Workday (`capitalone`, `wd12`, `Capital_One`) | **LIVE** — verified, no auth; descriptions + `jd_skill_ids` fetched per data-role job |
 | Intel | Workday (`intel`, `wd1`, `External`) | **LIVE** — verified, no auth; descriptions + `jd_skill_ids` fetched per data-role job |
-| Starbucks | Eightfold AI | PENDING — no public JSON search API found in the static assets; needs a browser-network inspection to find the XHR endpoint |
+| Starbucks | Eightfold AI (`starbucks`, `starbucks.com`) | **LIVE** — verified 2026-12-02, no auth; PCSX search + position_details, descriptions + `jd_skill_ids` fetched per data-role job |
 | Herc Rentals | unknown | PENDING — `careers.hercrentals.com` is behind Cloudflare bot protection; ATS not identifiable from the blocked page |
 
 ## How it works
@@ -22,7 +22,7 @@ config/career_sites.yaml          <- add a company here (one entry)
 scripts/run_career_site_scrape.py --live
         |
 src/ingestion/career_sites/       <- one adapter per ATS
-  base.py, config.py, workday.py
+  base.py, config.py, workday.py, eightfold.py
         |
   per data-role job: fetch full description + extract jd_skill_ids
         |
@@ -57,6 +57,28 @@ saved_jobs  ->  daily company watch reads the DB
   for Intel (JR0283881, 5,954 chars, 12 skills) and Capital One
   (R1004392, 6,861 chars, 6 skills). A bare req ID does NOT work
   (`/job/JR0283881` 404s) — the full externalPath is required.
+- **Eightfold endpoints (verified live 2026-12-02, no auth):**
+  `GET https://{tenant}.eightfold.ai/api/pcsx/search?domain={domain}&query={search_text}&start={offset}`
+  returns `{"data": {"count": N, "positions": [...]}}` — the same JSON
+  the site's own frontend calls. **Page size is a hard 10** (asking for
+  more still returns 10), so `start` advances by 10 until `count` is
+  covered or the runner's `--limit` is reached. `query` is applied
+  server-side. Position fields: `id` (the req ID), `name` (title, often
+  lowercase and location-suffixed, e.g. "data engineer sr- ST; Seattle,
+  WA"), `locations` (array of strings), `standardizedLocations`,
+  `postedTs` (Unix seconds, UTC), `positionUrl`
+  (`/careers/job/<id>`), `displayJobId`, `atsJobId`, `department`,
+  `workLocationOption`. Details:
+  `GET https://{tenant}.eightfold.ai/api/pcsx/position_details?domain={domain}&position_id={id}`
+  returns `{"data": {"jobDescription": "<html>...", "publicUrl":
+  "https://apply.starbucks.com/careers/job/<id>", ...}}` — the full JD
+  (48,285 chars HTML for the Seattle Sr DE) plus the employer's apply
+  link. Verified for Starbucks (28 hits for "Data Engineer"). The OLD
+  endpoint `/api/apply/v2/jobs` answers 403 on some tenants now and is
+  NOT used; if `/api/pcsx/search` ever 403s for a tenant, the v2
+  endpoint (same envelope shape, snake_case fields) is the candidate
+  fallback. Eightfold 429s on bursts (seen live on other tenants), so
+  keep `rate_limit_seconds >= 5` and rely on the base 429 backoff.
 - **Polite by design:** a clear identifying User-Agent, a configurable
   sleep between requests (default 5s), exponential backoff on HTTP 429
   (Workday 429s on rapid repeats — verified), and retry on transient
@@ -124,7 +146,10 @@ job-sscout VM, where the repo + DB live. Add with `crontab -e` on the VM
 ```cron
 # Career-site scraper: direct-from-ATS Data Engineer roles -> saved_jobs.
 # Runs after the nightly batch ingestion window; logs to the repo logs dir.
-30 8 * * * cd /home/ubuntu/de-job-intelligence && /usr/bin/python3 scripts/run_career_site_scrape.py --live --limit 20 >> logs/career_site_scrape.log 2>&1
+# The platform runs in Docker, so the script runs inside the mcp-server
+# container (the host Python has no DB driver); the repo lives at
+# /opt/projects/de-job-intelligence on the VM (verified 2026-12-02).
+30 8 * * * cd /opt/projects/de-job-intelligence && docker compose exec -T mcp-server python scripts/run_career_site_scrape.py --live --limit 20 >> logs/career_site_scrape.log 2>&1
 ```
 
 (08:30 UTC = 03:30 EST / 04:30 EDT. Adjust the checkout path and python
