@@ -11,8 +11,9 @@ requires-python = ">=3.11"
 dependencies = [
     # Scraping & Ingestion
     "beautifulsoup4",
-    # Pulls directly from GitHub main where markdownify is compatible with browser-use
-    "python-jobspy @ https://github.com/speedyapply/JobSpy/archive/refs/heads/main.tar.gz",
+    # Pinned to an immutable commit SHA (v1.5.0 prep, verified 2026-12-03) so
+    # upstream pushes to main can never execute unreviewed code on rebuild.
+    "python-jobspy @ https://github.com/speedyapply/JobSpy/archive/c1be997b61d6acefec8328f5f56c968ceef7e28a.tar.gz",
     "browser-use>=0.13.10",
     "requests",
     "numpy<2.0.0,>=1.26.3",          # Anchors numpy for python-jobspy
