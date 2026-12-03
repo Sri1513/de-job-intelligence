@@ -85,9 +85,18 @@ class BearerAuthMiddleware:
         if hmac.compare_digest(credential.encode("utf-8"), self._token):
             return ALL_SCOPES, None
         # OAuth 2.1 access token issued by our own authorization server.
+        # Fail closed on iss/aud: if MCP_PUBLIC_URL is unset, reject OAuth tokens.
+        from src.core.config import settings
         from src.protocols.token_store import get_store
 
-        record = get_store().get_access_token(credential)
+        expected_issuer = (settings.MCP_PUBLIC_URL or "").strip().rstrip("/")
+        if not expected_issuer:
+            return None
+        record = get_store().get_access_token(
+            credential,
+            expected_issuer=expected_issuer,
+            expected_audience=expected_issuer,
+        )
         if record is None:
             return None
         return parse_scopes(record.get("scope", "")), record.get("client_id")

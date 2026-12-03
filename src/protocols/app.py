@@ -28,6 +28,8 @@ from src.protocols.audit import (
     log_tool_call,
     new_correlation_id,
     required_scope_for_tool,
+    reset_correlation_id,
+    set_correlation_id,
 )
 from src.protocols.auth import BearerAuthMiddleware
 from src.protocols.dashboard_mcp import PUBLIC_MCP_PATH, handle_public_rpc
@@ -198,9 +200,24 @@ async def handle_rpc(request: Request) -> JSONResponse | Response:
             status_code=400,
         )
 
+    if not isinstance(payload, dict):
+        return JSONResponse(
+            {"jsonrpc": "2.0", "error": {"code": -32600, "message": "Invalid Request"}, "id": None},
+            status_code=400,
+        )
+
     rpc_id = payload.get("id")
     method = payload.get("method")
-    params = payload.get("params", {})
+    raw_params = payload.get("params")
+    if raw_params is not None and not isinstance(raw_params, dict):
+        return JSONResponse(
+            {
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "error": {"code": -32602, "message": "params must be an object"},
+            }
+        )
+    params = raw_params or {}
 
     # 1. MCP Handshake Initialization
     if method == "initialize":
@@ -249,7 +266,7 @@ async def handle_rpc(request: Request) -> JSONResponse | Response:
         # cheap; the size goes in the log line and the audit row.
         body = await request.body()
         request_size_bytes = len(body) if body else None
-        scope = required_scope_for_tool(tool_name)
+        scope = required_scope_for_tool(tool_name, arguments)
 
         if not tool_name:
             await _record_tool_call(
@@ -275,6 +292,7 @@ async def handle_rpc(request: Request) -> JSONResponse | Response:
                 }
             )
 
+        cid_token = set_correlation_id(correlation_id)
         try:
             # Sprint 2, Batch 4: bound how long a tool call may hold the
             # request. Exempt are the two synchronous long-runners — the
@@ -462,6 +480,8 @@ async def handle_rpc(request: Request) -> JSONResponse | Response:
                 },
                 status_code=200,
             )
+        finally:
+            reset_correlation_id(cid_token)
 
     # 5. Unsupported RPC Method
     return JSONResponse(

@@ -314,6 +314,11 @@ async def api_update_application_status(request: Request) -> JSONResponse:
         return JSONResponse({"status": "error", "message": str(exc)}, status_code=500)
 
 
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcards so query params match literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 async def api_jobs(request: Request) -> JSONResponse:
     """Returns jobs with isolated AI evaluation notes and metadata personal notes.
 
@@ -331,13 +336,13 @@ async def api_jobs(request: Request) -> JSONResponse:
     limit, cursor_saved_at, cursor_job_id = _jobs_page_params(request)
     keyset_sql, keyset_params = _jobs_keyset_clause(cursor_saved_at, cursor_job_id)
 
-    params: list = [f"%{category}%", *keyset_params]
+    params: list = [f"%{_escape_like(category)}%", *keyset_params]
     query = """
         SELECT job_id, title, company, location, employment_type, sponsorship,
                fit_score, status, metadata, job_url, saved_at, notes, applied_at,
                apply_status, description
         FROM saved_jobs
-        WHERE job_category ILIKE %s
+        WHERE job_category ILIKE %s ESCAPE '\\'
     """
     query += keyset_sql
     query += """
@@ -1035,13 +1040,13 @@ async def audit_view(request: Request) -> HTMLResponse:
     query = """
         SELECT title, company, job_category, metadata, job_url, saved_at
         FROM saved_jobs
-        WHERE job_category ILIKE %s
+        WHERE job_category ILIKE %s ESCAPE '\\'
         ORDER BY saved_at DESC NULLS LAST;
     """
     audit_jobs = []
     try:
         with get_db_connection() as conn, conn.cursor() as cur:
-            cur.execute(query, (f"%{category}%",))
+            cur.execute(query, (f"%{_escape_like(category)}%",))
             rows = cur.fetchall()
             for row in rows:
                 meta = row.get("metadata") or {}
@@ -1562,7 +1567,7 @@ async def api_skills_demographics(request: Request) -> JSONResponse:
     category = request.query_params.get("category", "data_engineering")
     limit_param = request.query_params.get("limit", "10")
 
-    query = "SELECT metadata FROM saved_jobs WHERE job_category ILIKE %s;"
+    query = "SELECT metadata FROM saved_jobs WHERE job_category ILIKE %s ESCAPE '\\\\';"
 
     skill_aliases = {
         "spark": "Apache Spark",
@@ -1595,7 +1600,7 @@ async def api_skills_demographics(request: Request) -> JSONResponse:
     skill_counts = {}
     try:
         with get_db_connection() as conn, conn.cursor() as cur:
-            cur.execute(query, (f"%{category}%",))
+            cur.execute(query, (f"%{_escape_like(category)}%",))
             rows = cur.fetchall()
             for row in rows:
                 meta = row.get("metadata") or {}

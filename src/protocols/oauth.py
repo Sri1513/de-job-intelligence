@@ -19,7 +19,9 @@ MCP_AUTH_TOKEN before issuing a code. No sessions, no user database.
 import base64
 import hashlib
 import hmac
+import html
 import logging
+import re
 from urllib.parse import urlencode, urlparse
 
 from starlette.requests import Request
@@ -38,13 +40,46 @@ from src.protocols.token_store import get_store
 
 logger = logging.getLogger("de-job-intelligence.oauth")
 
+# RFC 7636 §4.2: base64url-encoded SHA-256 digest (43 chars; allow 43..128 per spec).
+_PKCE_CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
+
+# Defense-in-depth headers for all OAuth HTML responses (approval + error pages).
+_HTML_SECURITY_HEADERS = {
+    "Content-Security-Policy": "script-src 'none'; object-src 'none'; base-uri 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Cache-Control": "no-store",
+}
+
+
+def _esc(value: object) -> str:
+    return html.escape(str(value or ""), quote=True)
+
 
 def _issuer() -> str:
-    return settings.MCP_PUBLIC_URL.rstrip("/")
+    return (settings.MCP_PUBLIC_URL or "").strip().rstrip("/")
+
+
+def _normalize_resource(value: str) -> str:
+    return (value or "").strip().rstrip("/")
+
+
+def _resource_matches(resource: str, expected_issuer: str) -> bool:
+    if not resource:
+        return True
+    if not expected_issuer:
+        return False
+    norm = _normalize_resource(resource)
+    allowed = (
+        expected_issuer,
+        f"{expected_issuer}/mcp",
+        f"{expected_issuer}/rpc",
+    )
+    return any(hmac.compare_digest(norm, candidate) for candidate in allowed)
 
 
 # ---------------------------------------------------------------------------
-# PKCE (RFC 7636)
+# PKCE (RFC 7636 — S256 only, OAuth 2.1 compliant)
 # ---------------------------------------------------------------------------
 
 
@@ -53,12 +88,14 @@ def _s256_challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
+def _valid_pkce_challenge(challenge: str) -> bool:
+    return bool(challenge and _PKCE_CHALLENGE_RE.match(challenge))
+
+
 def _verify_pkce(verifier: str, challenge: str, method: str) -> bool:
-    if method == "S256":
-        return hmac.compare_digest(_s256_challenge(verifier), challenge)
-    if method == "plain":
-        return hmac.compare_digest(verifier, challenge)
-    return False
+    if method != "S256" or not _valid_pkce_challenge(challenge) or not verifier:
+        return False
+    return hmac.compare_digest(_s256_challenge(verifier), challenge)
 
 
 # ---------------------------------------------------------------------------
@@ -94,6 +131,14 @@ def _oauth_error(error: str, description: str, status: int = 400) -> JSONRespons
     )
 
 
+def _render_error_page(message: str, status_code: int = 400) -> HTMLResponse:
+    return HTMLResponse(
+        _ERROR_PAGE.format(message=_esc(message)),
+        status_code=status_code,
+        headers=_HTML_SECURITY_HEADERS,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Discovery metadata
 # ---------------------------------------------------------------------------
@@ -101,6 +146,10 @@ def _oauth_error(error: str, description: str, status: int = 400) -> JSONRespons
 
 async def authorization_server_metadata(request: Request) -> JSONResponse:
     iss = _issuer()
+    if not iss:
+        return _oauth_error(
+            "server_error", "OAuth issuer (MCP_PUBLIC_URL) is not configured.", status=503
+        )
     return JSONResponse(
         {
             "issuer": iss,
@@ -109,7 +158,7 @@ async def authorization_server_metadata(request: Request) -> JSONResponse:
             "registration_endpoint": f"{iss}/oauth/register",
             "response_types_supported": ["code"],
             "grant_types_supported": ["authorization_code", "refresh_token"],
-            "code_challenge_methods_supported": ["S256", "plain"],
+            "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": [
                 "none",
                 "client_secret_post",
@@ -122,6 +171,10 @@ async def authorization_server_metadata(request: Request) -> JSONResponse:
 
 async def protected_resource_metadata(request: Request) -> JSONResponse:
     iss = _issuer()
+    if not iss:
+        return _oauth_error(
+            "server_error", "OAuth resource (MCP_PUBLIC_URL) is not configured.", status=503
+        )
     return JSONResponse(
         {
             "resource": iss,
@@ -142,6 +195,8 @@ async def register_client(request: Request) -> JSONResponse:
         body = await request.json()
     except Exception:
         return _oauth_error("invalid_request", "Request body must be JSON.")
+    if not isinstance(body, dict):
+        return _oauth_error("invalid_request", "Request body must be a JSON object.")
 
     redirect_uris = body.get("redirect_uris")
     if not isinstance(redirect_uris, list) or not redirect_uris:
@@ -208,6 +263,7 @@ your <code>MCP_AUTH_TOKEN</code> to confirm it&rsquo;s you.</p>
 <input type="hidden" name="redirect_uri" value="{redirect_uri}">
 <input type="hidden" name="state" value="{state}">
 <input type="hidden" name="scope" value="{scope}">
+<input type="hidden" name="resource" value="{resource}">
 <input type="hidden" name="code_challenge" value="{code_challenge}">
 <input type="hidden" name="code_challenge_method" value="{code_challenge_method}">
 <label>Owner token (MCP_AUTH_TOKEN)</label>
@@ -241,31 +297,60 @@ def _validate_authorize_params(params) -> tuple:
     redirect_uri = params.get("redirect_uri", "")
     record = store.get_client(client_id) if client_id else None
     if record is None:
-        return None, "", HTMLResponse(
-            _ERROR_PAGE.format(message="Unknown client_id."), status_code=400
-        )
+        return None, "", _render_error_page("Unknown client_id.", status_code=400)
     if redirect_uri not in record["redirect_uris"]:
-        return None, "", HTMLResponse(
-            _ERROR_PAGE.format(message="redirect_uri is not registered for this client."),
+        return None, "", _render_error_page(
+            "redirect_uri is not registered for this client.",
             status_code=400,
         )
     return record, redirect_uri, None
 
 
 async def authorize_get(request: Request) -> HTMLResponse | RedirectResponse:
+    iss = _issuer()
+    if not iss:
+        return _render_error_page(
+            "OAuth issuer (MCP_PUBLIC_URL) is not configured.", status_code=503
+        )
     params = request.query_params
     record, redirect_uri, error = _validate_authorize_params(params)
     if error is not None:
         return error
+    state = params.get("state", "")
     if params.get("response_type") != "code":
         return _redirect_with_params(
             redirect_uri,
-            {"error": "unsupported_response_type", "state": params.get("state", "")},
+            {"error": "unsupported_response_type", "state": state},
         )
-    if not params.get("code_challenge"):
+    code_challenge = params.get("code_challenge", "")
+    code_challenge_method = params.get("code_challenge_method", "")
+    if not _valid_pkce_challenge(code_challenge):
         return _redirect_with_params(
             redirect_uri,
-            {"error": "invalid_request", "error_description": "PKCE code_challenge is required.", "state": params.get("state", "")},
+            {
+                "error": "invalid_request",
+                "error_description": "Valid PKCE S256 code_challenge is required.",
+                "state": state,
+            },
+        )
+    if code_challenge_method != "S256":
+        return _redirect_with_params(
+            redirect_uri,
+            {
+                "error": "invalid_request",
+                "error_description": "PKCE code_challenge_method must be S256.",
+                "state": state,
+            },
+        )
+    resource = params.get("resource", "")
+    if not _resource_matches(resource, iss):
+        return _redirect_with_params(
+            redirect_uri,
+            {
+                "error": "invalid_target",
+                "error_description": "Requested resource does not match this server.",
+                "state": state,
+            },
         )
     # Sprint 2, Batch 2: reject scope names the server does not know.
     requested_scope = params.get("scope", "mcp")
@@ -273,24 +358,36 @@ async def authorize_get(request: Request) -> HTMLResponse | RedirectResponse:
     if unknown:
         return _redirect_with_params(
             redirect_uri,
-            {"error": "invalid_scope", "error_description": f"Unknown scope(s): {', '.join(unknown)}.", "state": params.get("state", "")},
+            {
+                "error": "invalid_scope",
+                "error_description": f"Unknown scope(s): {', '.join(unknown)}.",
+                "state": state,
+            },
         )
     client_name = record.get("client_name") or params.get("client_id")
+    normalized_scope = normalize_scope_string(requested_scope)
     return HTMLResponse(
         _APPROVAL_PAGE.format(
-            client_name=client_name,
-            client_id=params.get("client_id", ""),
-            redirect_uri=redirect_uri,
-            state=params.get("state", ""),
-            scope=normalize_scope_string(requested_scope),
-            scope_display=_scope_display(requested_scope),
-            code_challenge=params.get("code_challenge", ""),
-            code_challenge_method=params.get("code_challenge_method", "S256"),
-        )
+            client_name=_esc(client_name),
+            client_id=_esc(params.get("client_id", "")),
+            redirect_uri=_esc(redirect_uri),
+            state=_esc(state),
+            scope=_esc(normalized_scope),
+            scope_display=_esc(_scope_display(requested_scope)),
+            resource=_esc(resource),
+            code_challenge=_esc(code_challenge),
+            code_challenge_method=_esc(code_challenge_method),
+        ),
+        headers=_HTML_SECURITY_HEADERS,
     )
 
 
 async def authorize_post(request: Request):
+    iss = _issuer()
+    if not iss:
+        return _render_error_page(
+            "OAuth issuer (MCP_PUBLIC_URL) is not configured.", status_code=503
+        )
     form = await request.form()
     record, redirect_uri, error = _validate_authorize_params(form)
     if error is not None:
@@ -303,9 +400,24 @@ async def authorize_post(request: Request):
     owner_token = form.get("owner_token", "")
     if not hmac.compare_digest(owner_token, settings.MCP_AUTH_TOKEN):
         logger.warning("Rejected OAuth approval with wrong owner token")
-        return HTMLResponse(
-            _ERROR_PAGE.format(message="Owner token incorrect. Approval denied."),
+        return _render_error_page(
+            "Owner token incorrect. Approval denied.",
             status_code=403,
+        )
+
+    code_challenge = str(form.get("code_challenge", ""))
+    code_challenge_method = str(form.get("code_challenge_method", ""))
+    if not _valid_pkce_challenge(code_challenge) or code_challenge_method != "S256":
+        return _render_error_page(
+            "Valid PKCE S256 code_challenge and code_challenge_method='S256' are required.",
+            status_code=400,
+        )
+
+    resource = str(form.get("resource", ""))
+    if not _resource_matches(resource, iss):
+        return _render_error_page(
+            "Requested resource does not match this server.",
+            status_code=400,
         )
 
     # Sprint 2, Batch 2: the form's scope is owner-submitted HTML, so
@@ -314,8 +426,8 @@ async def authorize_post(request: Request):
     requested_scope = form.get("scope", "mcp")
     unknown = unknown_scopes(requested_scope)
     if unknown:
-        return HTMLResponse(
-            _ERROR_PAGE.format(message=f"Unknown scope(s): {', '.join(unknown)}."),
+        return _render_error_page(
+            f"Unknown scope(s): {', '.join(unknown)}.",
             status_code=400,
         )
 
@@ -323,8 +435,10 @@ async def authorize_post(request: Request):
         client_id=form.get("client_id", ""),
         redirect_uri=redirect_uri,
         scope=normalize_scope_string(requested_scope),
-        code_challenge=form.get("code_challenge", ""),
-        code_challenge_method=form.get("code_challenge_method", "S256") or "S256",
+        code_challenge=code_challenge,
+        code_challenge_method="S256",
+        issuer=iss,
+        audience=iss,
     )
     logger.info("Issued OAuth authorization code")
     return _redirect_with_params(redirect_uri, {"code": code, "state": state})
@@ -356,9 +470,18 @@ def _check_client_auth(request: Request, form, client_id: str, record: dict) -> 
 
 
 async def token_endpoint(request: Request) -> JSONResponse:
+    iss = _issuer()
+    if not iss:
+        return _oauth_error(
+            "server_error", "OAuth issuer (MCP_PUBLIC_URL) is not configured.", status=503
+        )
     form = await request.form()
     grant_type = form.get("grant_type", "")
     client_id = form.get("client_id", "")
+    resource = str(form.get("resource", ""))
+    if not _resource_matches(resource, iss):
+        return _oauth_error("invalid_target", "Requested resource does not match this server.")
+
     store = get_store()
     record = store.get_client(client_id) if client_id else None
     if record is None:
@@ -367,13 +490,13 @@ async def token_endpoint(request: Request) -> JSONResponse:
         return _oauth_error("invalid_client", "Client authentication failed.", 401)
 
     if grant_type == "authorization_code":
-        return _grant_authorization_code(form, client_id)
+        return _grant_authorization_code(form, client_id, iss)
     if grant_type == "refresh_token":
-        return _grant_refresh_token(form, client_id)
+        return _grant_refresh_token(form, client_id, iss)
     return _oauth_error("unsupported_grant_type", f"Grant type {grant_type!r} is not supported.")
 
 
-def _grant_authorization_code(form, client_id: str) -> JSONResponse:
+def _grant_authorization_code(form, client_id: str, iss: str) -> JSONResponse:
     store = get_store()
     code = form.get("code", "")
     redirect_uri = form.get("redirect_uri", "")
@@ -388,12 +511,19 @@ def _grant_authorization_code(form, client_id: str) -> JSONResponse:
         return _oauth_error("invalid_grant", "Code was issued to a different client.")
     if code_record["redirect_uri"] != redirect_uri:
         return _oauth_error("invalid_grant", "redirect_uri does not match the authorize request.")
+    if code_record.get("iss") != iss or code_record.get("aud") != iss:
+        return _oauth_error("invalid_grant", "Authorization code audience mismatch.")
     if not _verify_pkce(
         verifier, code_record["code_challenge"], code_record["code_challenge_method"]
     ):
         return _oauth_error("invalid_grant", "PKCE verification failed.")
 
-    pair = store.create_token_pair(client_id, code_record.get("scope", "mcp"))
+    pair = store.create_token_pair(
+        client_id,
+        code_record.get("scope", "mcp"),
+        issuer=iss,
+        audience=iss,
+    )
     logger.info("Issued OAuth token pair")
     return JSONResponse(
         {
@@ -406,11 +536,16 @@ def _grant_authorization_code(form, client_id: str) -> JSONResponse:
     )
 
 
-def _grant_refresh_token(form, client_id: str) -> JSONResponse:
+def _grant_refresh_token(form, client_id: str, iss: str) -> JSONResponse:
     refresh_token = form.get("refresh_token", "")
     if not refresh_token:
         return _oauth_error("invalid_request", "refresh_token is required.")
-    pair = get_store().rotate_refresh_token(refresh_token, client_id)
+    pair = get_store().rotate_refresh_token(
+        refresh_token,
+        client_id,
+        expected_issuer=iss,
+        expected_audience=iss,
+    )
     if pair is None:
         return _oauth_error("invalid_grant", "Refresh token is invalid or expired.")
     return JSONResponse(

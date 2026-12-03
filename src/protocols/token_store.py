@@ -8,6 +8,7 @@ tokens live in one JSON file under DATA_DIR/oauth/. The file is gitignored
 container recreations. All writes are atomic (tmp file + rename) and guarded
 by a lock; expired entries are pruned opportunistically on write.
 """
+import hmac
 import json
 import logging
 import os
@@ -24,6 +25,29 @@ logger = logging.getLogger("de-job-intelligence.oauth.store")
 AUTH_CODE_TTL = 600          # 10 minutes, single use
 ACCESS_TOKEN_TTL = 3600      # 1 hour
 REFRESH_TOKEN_TTL = 30 * 86400  # 30 days
+
+
+def _default_issuer() -> str:
+    from src.core.config import settings
+
+    return (settings.MCP_PUBLIC_URL or "").strip().rstrip("/")
+
+
+def _matches_binding(
+    record: Dict[str, Any], expected_issuer: str, expected_audience: str
+) -> bool:
+    """Fail-closed constant-time iss/aud verification on stored OAuth records."""
+    if not expected_issuer or not expected_audience:
+        return False
+    rec_iss = record.get("iss")
+    rec_aud = record.get("aud")
+    if not isinstance(rec_iss, str) or not isinstance(rec_aud, str):
+        return False
+    if not rec_iss or not rec_aud:
+        return False
+    return hmac.compare_digest(rec_iss, expected_issuer) and hmac.compare_digest(
+        rec_aud, expected_audience
+    )
 
 
 class TokenStore:
@@ -99,7 +123,13 @@ class TokenStore:
         scope: str,
         code_challenge: str,
         code_challenge_method: str,
+        issuer: Optional[str] = None,
+        audience: Optional[str] = None,
     ) -> str:
+        iss = (issuer if issuer is not None else _default_issuer()).strip().rstrip("/")
+        aud = (audience if audience is not None else iss).strip().rstrip("/")
+        if not iss or not aud:
+            raise ValueError("MCP_PUBLIC_URL must be configured to issue authorization codes")
         code = secrets.token_urlsafe(32)
         with self._lock:
             self._data["codes"][code] = {
@@ -108,6 +138,8 @@ class TokenStore:
                 "scope": scope,
                 "code_challenge": code_challenge,
                 "code_challenge_method": code_challenge_method,
+                "iss": iss,
+                "aud": aud,
                 "expires_at": time.time() + AUTH_CODE_TTL,
             }
             self._save()
@@ -127,7 +159,17 @@ class TokenStore:
 
     # -- tokens --------------------------------------------------------------
 
-    def create_token_pair(self, client_id: str, scope: str) -> Dict[str, Any]:
+    def create_token_pair(
+        self,
+        client_id: str,
+        scope: str,
+        issuer: Optional[str] = None,
+        audience: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        iss = (issuer if issuer is not None else _default_issuer()).strip().rstrip("/")
+        aud = (audience if audience is not None else iss).strip().rstrip("/")
+        if not iss or not aud:
+            raise ValueError("MCP_PUBLIC_URL must be configured to issue OAuth tokens")
         now = time.time()
         access_token = secrets.token_urlsafe(32)
         refresh_token = secrets.token_urlsafe(32)
@@ -135,11 +177,15 @@ class TokenStore:
             self._data["access"][access_token] = {
                 "client_id": client_id,
                 "scope": scope,
+                "iss": iss,
+                "aud": aud,
                 "expires_at": now + ACCESS_TOKEN_TTL,
             }
             self._data["refresh"][refresh_token] = {
                 "client_id": client_id,
                 "scope": scope,
+                "iss": iss,
+                "aud": aud,
                 "expires_at": now + REFRESH_TOKEN_TTL,
             }
             self._save()
@@ -149,16 +195,43 @@ class TokenStore:
             "expires_in": ACCESS_TOKEN_TTL,
         }
 
-    def get_access_token(self, token: str) -> Optional[Dict[str, Any]]:
+    def get_access_token(
+        self,
+        token: str,
+        expected_issuer: Optional[str] = None,
+        expected_audience: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        exp_iss = (
+            expected_issuer if expected_issuer is not None else _default_issuer()
+        ).strip().rstrip("/")
+        exp_aud = (
+            expected_audience if expected_audience is not None else exp_iss
+        ).strip().rstrip("/")
+        if not exp_iss or not exp_aud:
+            return None
         record = self._data["access"].get(token)
         if record is None or record.get("expires_at", 0) <= time.time():
+            return None
+        if not _matches_binding(record, exp_iss, exp_aud):
             return None
         return record
 
     def rotate_refresh_token(
-        self, refresh_token: str, client_id: str
+        self,
+        refresh_token: str,
+        client_id: str,
+        expected_issuer: Optional[str] = None,
+        expected_audience: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Refresh-token rotation: single-use old token, fresh pair issued."""
+        exp_iss = (
+            expected_issuer if expected_issuer is not None else _default_issuer()
+        ).strip().rstrip("/")
+        exp_aud = (
+            expected_audience if expected_audience is not None else exp_iss
+        ).strip().rstrip("/")
+        if not exp_iss or not exp_aud:
+            return None
         with self._lock:
             record = self._data["refresh"].pop(refresh_token, None)
             if record is None or record.get("expires_at", 0) <= time.time():
@@ -167,8 +240,16 @@ class TokenStore:
             if record.get("client_id") != client_id:
                 self._save()
                 return None
+            if not _matches_binding(record, exp_iss, exp_aud):
+                self._save()
+                return None
             self._save()
-        return self.create_token_pair(client_id, record.get("scope", ""))
+        return self.create_token_pair(
+            client_id,
+            record.get("scope", ""),
+            issuer=exp_iss,
+            audience=exp_aud,
+        )
 
 
 _store: Optional[TokenStore] = None

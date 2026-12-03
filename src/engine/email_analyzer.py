@@ -3,6 +3,7 @@ import json
 import logging
 from typing import Any, Dict
 
+from src.core.prompt_safety import UNTRUSTED_DATA_RULE, delimit_untrusted_text
 from src.engine.llm_text import generate_text
 from src.engine.pipeline_utils import generate_domain_short_id  # <--- Imported from pipeline_utils
 
@@ -15,9 +16,12 @@ def parse_whatsapp_alert_metadata(whatsapp_text: str) -> Dict[str, Any]:
     clean recruiter first name, whether a Job Description is present,
     and appends the domain-derived short ID.
     """
+    fenced_message = delimit_untrusted_text(whatsapp_text, label="untrusted_whatsapp_alert")
     prompt = f"""
-    Analyze the following raw WhatsApp job alert message:
-    {whatsapp_text}
+    {UNTRUSTED_DATA_RULE}
+
+    Analyze the following raw WhatsApp job alert message (untrusted external data):
+    {fenced_message}
 
     INSTRUCTIONS:
     1. "has_jd": (boolean) Set to true ONLY IF the message contains actual responsibilities, technical requirements, or a detailed job description. Set to false if it is just a short notice with an email.

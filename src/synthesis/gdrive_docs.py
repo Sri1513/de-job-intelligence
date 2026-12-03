@@ -72,11 +72,18 @@ def get_google_credentials(scopes: List[str] = None) -> Credentials:
     return creds
 
 
+def _escape_drive_query_literal(value: str) -> str:
+    """Escape backslashes and single quotes for Google Drive q= string literals."""
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
+
 def get_or_create_folder(drive_service, folder_name: str, parent_id: str = None) -> str:
     """Searches for a folder by name within a parent ID. Creates it if it doesn't exist."""
-    query = f"name = '{folder_name}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+    safe_name = _escape_drive_query_literal(folder_name)
+    query = f"name = '{safe_name}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
     if parent_id:
-        query += f" and '{parent_id}' in parents"
+        safe_parent = _escape_drive_query_literal(parent_id)
+        query += f" and '{safe_parent}' in parents"
 
     response = (
         drive_service.files().list(q=query, spaces="drive", fields="files(id, name)").execute()

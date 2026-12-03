@@ -32,6 +32,7 @@ SECURITY BOUNDARY -- read this before touching this file:
 """
 import json
 import logging
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -50,6 +51,7 @@ DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 
 MAX_LIMIT = 50
 DEFAULT_LIMIT = 20
+MAX_OFFSET = 10_000
 TOP_SKILLS_LIMIT = 20
 
 OVERVIEW_URI = "jobs://metrics/overview"
@@ -123,6 +125,12 @@ PUBLIC_TOOLS = [
             "skill and/or minimum fit score. Returns public fields only: "
             "no status, sponsorship, notes, metadata, or application state."
         ),
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -139,6 +147,11 @@ PUBLIC_TOOLS = [
                     "type": "integer",
                     "description": "Maximum rows, 1-50. Defaults to 20.",
                     "default": DEFAULT_LIMIT,
+                },
+                "offset": {
+                    "type": "integer",
+                    "description": "Pagination offset, 0-10000. Defaults to 0.",
+                    "default": 0,
                 },
             },
         },
@@ -223,12 +236,12 @@ def _fetch_skill_count(conn, skill):
         return row["job_count"] if isinstance(row, dict) else row[0]
 
 
-def _query_jobs(conn, skill, min_score, limit):
+def _query_jobs(conn, skill, min_score, limit, offset=0):
     # Score expression reused in SELECT and WHERE so ordering and
     # filtering agree, and so no non-numeric fit_score is ever cast.
     score_expr = (
-        "CASE WHEN a.fit_score::text ~ '^[0-9]+(\\.[0-9]+)?$' "
-        "THEN a.fit_score::numeric ELSE NULL END"
+        "CASE WHEN btrim(a.fit_score::text) ~ '^[0-9]+(\\.[0-9]+)?$' "
+        "THEN btrim(a.fit_score::text)::numeric ELSE NULL END"
     )
     params = []
     join = ""
@@ -239,6 +252,10 @@ def _query_jobs(conn, skill, min_score, limit):
         )
         params.append(skill)
     params.extend([min_score, limit])
+    offset_clause = ""
+    if offset > 0:
+        offset_clause = " OFFSET %s"
+        params.append(offset)
     sql = (
         "SELECT a.job_id, a.title, a.company, a.location, a.job_category, "
         "a.fit_score, a.saved_at, a.job_url, a.description_preview, "
@@ -247,7 +264,7 @@ def _query_jobs(conn, skill, min_score, limit):
         f"{join} "
         f"WHERE {score_expr} >= %s "
         "ORDER BY match_score DESC NULLS LAST, a.saved_at DESC NULLS LAST "
-        "LIMIT %s"
+        f"LIMIT %s{offset_clause}"
     )
     with conn.cursor() as cur:
         cur.execute(sql, tuple(params))
@@ -273,11 +290,21 @@ def _clamp_limit(value):
     return max(1, min(MAX_LIMIT, value))
 
 
+def _clamp_offset(value):
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("offset must be an integer")
+    return max(0, min(MAX_OFFSET, value))
+
+
 def _clean_skill(value):
     if value is None:
         return None
     if not isinstance(value, str):
         raise ValueError("skill must be a string")
+    if len(value) > 100:
+        raise ValueError("skill must be at most 100 characters")
     cleaned = value.strip().lower()
     return cleaned or None
 
@@ -285,12 +312,15 @@ def _clean_skill(value):
 # ---------------------------------------------------------------- handler
 
 
-def _error(rpc_id, code, message, status_code=200):
+def _error(rpc_id, code, message, status_code=200, data=None):
+    error_obj = {"code": code, "message": message}
+    if data is not None:
+        error_obj["data"] = data
     return JSONResponse(
         {
             "jsonrpc": "2.0",
             "id": rpc_id,
-            "error": {"code": code, "message": message},
+            "error": error_obj,
         },
         status_code=status_code,
     )
@@ -309,9 +339,18 @@ async def handle_public_rpc(request: Request) -> JSONResponse | Response:
             status_code=400,
         )
 
+    if not isinstance(payload, dict):
+        return JSONResponse(
+            {"jsonrpc": "2.0", "error": {"code": -32600, "message": "Invalid Request"}, "id": None},
+            status_code=400,
+        )
+
     rpc_id = payload.get("id")
     method = payload.get("method")
-    params = payload.get("params", {}) or {}
+    raw_params = payload.get("params")
+    if raw_params is not None and not isinstance(raw_params, dict):
+        return _error(rpc_id, -32602, "params must be an object")
+    params = raw_params or {}
 
     try:
         if method == "initialize":
@@ -347,8 +386,15 @@ async def handle_public_rpc(request: Request) -> JSONResponse | Response:
             if uri == PROFILE_URI:
                 try:
                     data = _read_profile_data()
-                except Exception as exc:
-                    return _error(rpc_id, -32603, f"Profile data unavailable: {exc}")
+                except Exception:
+                    cid = str(uuid.uuid4())
+                    logger.exception("Public MCP profile read failed (correlation_id=%s)", cid)
+                    return _error(
+                        rpc_id,
+                        -32603,
+                        "Profile data unavailable",
+                        data={"correlation_id": cid},
+                    )
                 return _result(
                     rpc_id,
                     {
@@ -387,9 +433,14 @@ async def handle_public_rpc(request: Request) -> JSONResponse | Response:
         if method == "prompts/get":
             name = params.get("name")
             arguments = params.get("arguments", {}) or {}
+            if not isinstance(arguments, dict):
+                return _error(rpc_id, -32602, "arguments must be an object")
             with _reader_connection() as conn:
                 if name == "market_skill_demand":
-                    skill = _clean_skill(arguments.get("skill"))
+                    try:
+                        skill = _clean_skill(arguments.get("skill"))
+                    except ValueError as exc:
+                        return _error(rpc_id, -32602, str(exc))
                     top = _fetch_top_skills(conn, limit=10)
                     focus = (
                         {"skill": skill, "job_count": _fetch_skill_count(conn, skill)}
@@ -436,14 +487,17 @@ async def handle_public_rpc(request: Request) -> JSONResponse | Response:
             if name != "query_jobs_by_criteria":
                 return _error(rpc_id, -32602, f"Unknown tool: {name!r}")
             arguments = params.get("arguments", {}) or {}
+            if not isinstance(arguments, dict):
+                return _error(rpc_id, -32602, "arguments must be an object")
             try:
                 skill = _clean_skill(arguments.get("skill"))
                 min_score = _clamp_min_score(arguments.get("min_score"))
                 limit = _clamp_limit(arguments.get("limit"))
+                offset = _clamp_offset(arguments.get("offset"))
             except ValueError as exc:
                 return _error(rpc_id, -32602, str(exc))
             with _reader_connection() as conn:
-                rows = _query_jobs(conn, skill, min_score, limit)
+                rows = _query_jobs(conn, skill, min_score, limit, offset=offset)
             logger.info("Public MCP tool executed: %s", name)
             return _result(
                 rpc_id,
@@ -452,7 +506,21 @@ async def handle_public_rpc(request: Request) -> JSONResponse | Response:
 
         return _error(rpc_id, -32601, f"Method '{method}' not found")
     except _ReaderUnavailable as exc:
-        return _error(rpc_id, -32002, str(exc), status_code=503)
-    except Exception as exc:
-        logger.exception("Public MCP request failed: %s", method)
-        return _error(rpc_id, -32603, f"Internal error: {exc}")
+        cid = str(uuid.uuid4())
+        logger.warning("Public MCP reader unavailable (correlation_id=%s): %s", cid, exc)
+        return _error(
+            rpc_id,
+            -32002,
+            "Public MCP reader is unavailable",
+            status_code=503,
+            data={"correlation_id": cid},
+        )
+    except Exception:
+        cid = str(uuid.uuid4())
+        logger.exception("Public MCP request failed: %s (correlation_id=%s)", method, cid)
+        return _error(
+            rpc_id,
+            -32603,
+            "Internal error",
+            data={"correlation_id": cid},
+        )

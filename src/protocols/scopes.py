@@ -110,7 +110,37 @@ def normalize_scope_string(scope: Optional[str]) -> str:
     return " ".join(sorted(effective))
 
 
-def require_tool_scope(tool_name: str, scopes: Optional[frozenset]) -> None:
+def _is_truthy_flag(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes", "on")
+    return False
+
+
+def required_scope_for_call(tool_name: Optional[str], arguments: object = None) -> Optional[str]:
+    """Effective scope required for a specific tool invocation.
+
+    process_job_alert_draft defaults to ingest-only, but generate_assets=true
+    creates external assets (a Google Doc + Gmail draft), so it escalates to
+    mcp:apply before execution.
+    """
+    if not tool_name:
+        return None
+    if (
+        tool_name == "process_job_alert_draft"
+        and isinstance(arguments, dict)
+        and _is_truthy_flag(arguments.get("generate_assets"))
+    ):
+        return SCOPE_APPLY
+    return TOOL_SCOPES.get(tool_name)
+
+
+def require_tool_scope(
+    tool_name: str, scopes: Optional[frozenset], arguments: object = None
+) -> None:
     """Raise InsufficientScopeError unless `scopes` covers the tool.
 
     `scopes=None` means "no scope information" (direct/internal caller)
@@ -120,7 +150,7 @@ def require_tool_scope(tool_name: str, scopes: Optional[frozenset]) -> None:
     """
     if scopes is None:
         return
-    required = TOOL_SCOPES.get(tool_name)
+    required = required_scope_for_call(tool_name, arguments)
     if required is None:
         return
     if required not in scopes:

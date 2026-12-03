@@ -47,13 +47,20 @@ import json
 import logging
 import os
 import uuid
+from contextvars import ContextVar, Token
 from datetime import datetime, timezone
 from typing import Optional
 
 from src.core.database import get_pool
-from src.protocols.scopes import TOOL_SCOPES
+from src.protocols.scopes import required_scope_for_call
 
 logger = logging.getLogger(__name__)
+
+# Per-request correlation_id propagated into downstream telemetry writers
+# (e.g. scout.llm_telemetry_ledger). Always reset via Token in try...finally.
+_current_correlation_id: ContextVar[Optional[str]] = ContextVar(
+    "mcp_correlation_id", default=None
+)
 
 # Dedicated logger for the one-JSON-object-per-line record. A separate
 # logger (not the text-format de-job-intelligence.mcp logger in app.py)
@@ -79,6 +86,21 @@ def new_correlation_id() -> str:
     return str(uuid.uuid4())
 
 
+def set_correlation_id(correlation_id: Optional[str]) -> Token[Optional[str]]:
+    """Bind the active request's correlation_id to the current async context."""
+    return _current_correlation_id.set(correlation_id)
+
+
+def reset_correlation_id(token: Token[Optional[str]]) -> None:
+    """Restore the previous correlation_id (use inside try...finally)."""
+    _current_correlation_id.reset(token)
+
+
+def get_correlation_id() -> Optional[str]:
+    """Return the active MCP request's correlation_id, or None outside RPC calls."""
+    return _current_correlation_id.get()
+
+
 def client_id_for_request(request) -> Optional[str]:
     """OAuth client_id for this request, or None for the static token.
 
@@ -90,16 +112,14 @@ def client_id_for_request(request) -> Optional[str]:
     return request.scope.get("mcp_client_id")
 
 
-def required_scope_for_tool(tool_name: Optional[str]) -> str:
+def required_scope_for_tool(tool_name: Optional[str], arguments: object = None) -> str:
     """The scope a call to this tool needs (audit column value).
 
-    Single value from TOOL_SCOPES; 'mcp' for unknown tools (matches
-    the column default and the scope CHECK vocabulary migration 007
-    anticipates).
+    Single value from TOOL_SCOPES (including generate_assets escalation);
+    'mcp' for unknown tools.
     """
-    if not tool_name:
-        return "mcp"
-    return TOOL_SCOPES.get(tool_name, "mcp")
+    scope = required_scope_for_call(tool_name, arguments)
+    return scope or "mcp"
 
 
 def build_log_record(
@@ -147,6 +167,33 @@ def log_tool_call(**kwargs) -> dict:
         return record
     except Exception as exc:  # noqa: BLE001 - logging must never break calls
         logger.warning("mcp-audit: JSON log emit failed (ignored): %s", exc)
+        return {}
+
+
+def log_guard_rejection(
+    *,
+    correlation_id: str,
+    reason: str,
+    path: str,
+    status_code: int,
+    detail: Optional[str] = None,
+) -> dict:
+    """Emit one structured JSON line for a guard rejection. Never raises."""
+    try:
+        record = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "level": "WARNING",
+            "event": "guard_rejection",
+            "correlation_id": correlation_id,
+            "reason": reason,
+            "path": path,
+            "status_code": status_code,
+            "detail": detail,
+        }
+        _audit_logger.warning(json.dumps(record, default=str))
+        return record
+    except Exception as exc:  # noqa: BLE001 - logging must never break guards
+        logger.warning("mcp-audit: guard JSON log emit failed (ignored): %s", exc)
         return {}
 
 
