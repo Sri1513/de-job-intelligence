@@ -146,12 +146,28 @@ def scrape_company(
         if not data_jobs:
             logger.info("%s: no data-role titles in %d fetched postings.", company.name, len(jobs))
             return summary
+        # In live mode, only fetch descriptions for jobs not already stored.
+        # On a repeat run most postings are already in saved_jobs, and each
+        # description is a separate HTTP request — checking first keeps the
+        # daily run to just the search when nothing is new, which is most
+        # of the scraper's request volume. (Dry-run has no DB to check, so
+        # it still enriches everything it fetched.)
+        jobs_to_stage = data_jobs
+        if live:
+            with get_db_connection() as conn:
+                already = existing_job_ids(conn, [j["job_id"] for j in data_jobs])
+            new_jobs = [j for j in data_jobs if j["job_id"] not in already]
+            summary["skipped"] = len(data_jobs) - len(new_jobs)
+            if not new_jobs:
+                logger.info("%s: %d data-role postings, all already stored.", company.name, len(data_jobs))
+                return summary
+            jobs_to_stage = new_jobs
         if with_descriptions:
-            counts = enrich_descriptions(adapter, data_jobs)
+            counts = enrich_descriptions(adapter, jobs_to_stage)
             summary["descriptions"] = counts["described"]
             summary["desc_failed"] = counts["failed"]
         if not live:
-            for job in data_jobs:
+            for job in jobs_to_stage:
                 desc = job.get("description") or ""
                 skills = (job.get("metadata") or {}).get("jd_skill_ids") or []
                 print(
@@ -159,18 +175,12 @@ def scrape_company(
                     f"{job['location']} | desc {len(desc)} chars | "
                     f"{len(skills)} skills: {', '.join(skills[:8])}"
                 )
-            summary["new"] = len(data_jobs)
+            summary["new"] = len(jobs_to_stage)
             return summary
         with get_db_connection() as conn:
-            already = existing_job_ids(conn, [j["job_id"] for j in data_jobs])
-            new_jobs = [j for j in data_jobs if j["job_id"] not in already]
-            summary["skipped"] = len(data_jobs) - len(new_jobs)
-            if not new_jobs:
-                logger.info("%s: %d data-role postings, all already stored.", company.name, len(data_jobs))
-                return summary
             stats = stage_raw_jobs(
                 conn,
-                new_jobs,
+                jobs_to_stage,
                 job_category="data_engineering",
                 default_source="Career Site",
                 allow_provided_job_id=True,
@@ -184,7 +194,7 @@ def scrape_company(
                     "%s: stage_raw_jobs skipped %d of %d new jobs.",
                     company.name,
                     stats.get("skipped", 0),
-                    len(new_jobs),
+                    len(jobs_to_stage),
                 )
     except Exception as exc:  # noqa: BLE001 - per-company fail-open by design
         summary["error"] = str(exc)
