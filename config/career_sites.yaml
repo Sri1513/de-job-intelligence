@@ -24,7 +24,9 @@
 #   search_text         Keyword sent to the site's search (usually "Data Engineer").
 #   rate_limit_seconds  Minimum seconds between HTTP requests to this site.
 #                       Workday 429s on rapid repeats (verified 2026-12-01),
-#                       so keep this >= 5 for Workday.
+#                       and on 2026-12-03 both Workday tenants 429'd the
+#                       morning run even with 5s spacing + backoff, so
+#                       Workday stays at 10. Eightfold has not 429'd us.
 #   params              ATS-specific parameters (see each adapter's docstring).
 #   comment             Optional free text (why disabled, what is pending, ...).
 #
@@ -49,7 +51,7 @@ companies:
     ats: "workday"
     enabled: true
     search_text: "Data Engineer"
-    rate_limit_seconds: 5
+    rate_limit_seconds: 10
     params:
       # Verified 2026-12-01: the apply link on capitalonecareers.com points at
       # capitalone.wd12.myworkdayjobs.com/Capital_One — wd12, site Capital_One.
@@ -62,7 +64,7 @@ companies:
     ats: "workday"
     enabled: true
     search_text: "Data Engineer"
-    rate_limit_seconds: 5
+    rate_limit_seconds: 10
     params:
       # Verified 2026-12-01: POST https://intel.wd1.myworkdayjobs.com/wday/cxs/intel/External/jobs
       # returns public listings with no auth. Note the search is a broad keyword
