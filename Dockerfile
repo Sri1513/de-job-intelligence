@@ -41,19 +41,27 @@ RUN ln -s /usr/bin/chromium /usr/bin/google-chrome
 # PyTorch CPU index means `pip install .` below sees torch already
 # satisfied and does not pull the CUDA build. (Sprint 3 Lesson 1: the
 # CUDA download is what blew the CI deploy past its 10-minute timeout.)
-COPY pyproject.toml README.md* ./
+COPY pyproject.toml requirements.txt README.md* ./
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && \
-    pip install --no-cache-dir .
+    pip install --no-cache-dir torch==2.15.0+cpu --index-url https://download.pytorch.org/whl/cpu && \
+    pip install --no-cache-dir -c requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu .
 
-# 4. Initialize Playwright Chromium browser
+# 4. Initialize Playwright Chromium browser (into PLAYWRIGHT_BROWSERS_PATH=/ms-playwright)
 RUN playwright install chromium
 
 # 5. Copy project source
 COPY . /app
 
-# 6. Ensure runtime artifact directories exist
-RUN mkdir -p /app/data/screenshots /app/config/resumes /app/config/auth_states
+# 6. Create non-root runtime user matching job-scout host UID/GID (ubuntu=1001:1001)
+#    and grant ownership of runtime artifact & Playwright browser directories.
+ARG APP_UID=1001
+ARG APP_GID=1001
+RUN groupadd --gid ${APP_GID} appuser && \
+    useradd --uid ${APP_UID} --gid ${APP_GID} --create-home --shell /bin/bash appuser && \
+    mkdir -p /app/data/screenshots /app/data/oauth /app/data/browser_profiles /app/logs /app/config/resumes /app/config/auth_states /ms-playwright && \
+    chown -R ${APP_UID}:${APP_GID} /app /ms-playwright
+
+USER appuser
 
 EXPOSE 8000 5001
 

@@ -23,7 +23,8 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
       POSTGRES_DB: ${DB_NAME:-job_scout_db}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
+      - "${DB_TAILSCALE_IP:-100.118.69.90}:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
@@ -43,7 +44,7 @@ services:
       # server's own /ollama/* routes with the MCP bearer token.
       - OLLAMA_PROXY_URL=http://mcp-server:8000/ollama
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       - postgres
     volumes:
@@ -69,7 +70,7 @@ services:
       # server's /ollama/* routes with the MCP bearer token.
       - OLLAMA_PROXY_URL=http://mcp-server:8000/ollama
     ports:
-      - "5001:5001"
+      - "127.0.0.1:5001:5001"
     depends_on:
       - postgres
     volumes:
