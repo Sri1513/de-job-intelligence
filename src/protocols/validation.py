@@ -80,19 +80,19 @@ class _StrictModel(BaseModel):
 
 
 class PrepareJobTailoringPromptArgs(_StrictModel):
-    job_id: str = Field(..., min_length=1)
+    job_id: str = Field(..., min_length=1, max_length=256)
 
 
 class ExportTailoredResumeArgs(_StrictModel):
     llm_payload: Annotated[dict[str, Any] | None, BeforeValidator(_coerce_json_string)] = None
     # Legacy alias the handler falls back to when llm_payload is absent.
     tailored_content: Annotated[dict[str, Any] | None, BeforeValidator(_coerce_json_string)] = None
-    document_title: str | None = None
+    document_title: str | None = Field(None, max_length=256)
     # Optional fields the handler reads but the schema never advertised.
-    company_name: str | None = None
-    company: str | None = None
-    job_title: str | None = None
-    title: str | None = None
+    company_name: str | None = Field(None, max_length=256)
+    company: str | None = Field(None, max_length=256)
+    job_title: str | None = Field(None, max_length=256)
+    title: str | None = Field(None, max_length=256)
     slot_headers: Any | None = None
 
     @model_validator(mode="after")
@@ -103,23 +103,24 @@ class ExportTailoredResumeArgs(_StrictModel):
 
 
 class GetJobDetailsArgs(_StrictModel):
-    job_id: str = Field(..., min_length=1)
+    job_id: str = Field(..., min_length=1, max_length=256)
 
 
 class SearchSavedJobsArgs(_StrictModel):
-    category: str = "data_engineering"
+    category: str = Field("data_engineering", min_length=1, max_length=100)
     min_score: int = Field(0, ge=0, le=100)
-    status: str = "ALL"
+    status: str = Field("ALL", min_length=1, max_length=32)
     limit: int = Field(10, ge=1, le=100)
+    offset: int = Field(0, ge=0, le=10_000)
 
 
 class QueueJobForApplicationArgs(_StrictModel):
-    job_id: str = Field(..., min_length=1)
+    job_id: str = Field(..., min_length=1, max_length=256)
 
 
 class PinLockscreenJobArgs(_StrictModel):
-    job_id: str = Field(..., min_length=1)
-    pinned_via: str | None = None
+    job_id: str = Field(..., min_length=1, max_length=256)
+    pinned_via: str | None = Field(None, max_length=64)
 
 
 class ClearLockscreenPinArgs(_StrictModel):
@@ -127,14 +128,14 @@ class ClearLockscreenPinArgs(_StrictModel):
 
 
 class MarkJobMilestoneArgs(_StrictModel):
-    job_id: str = Field(..., min_length=1)
-    milestone: str = Field(..., min_length=1)
+    job_id: str = Field(..., min_length=1, max_length=256)
+    milestone: str = Field(..., min_length=1, max_length=64)
     done: bool = True
-    marked_by: str | None = None
+    marked_by: str | None = Field(None, max_length=64)
 
 
 class ListJobMilestonesArgs(_StrictModel):
-    job_id: str = Field(..., min_length=1)
+    job_id: str = Field(..., min_length=1, max_length=256)
 
 
 class RunApplicationWorkerArgs(_StrictModel):
@@ -146,40 +147,53 @@ class RunApplicationWorkerArgs(_StrictModel):
 
 class RetryJobEvaluationsArgs(_StrictModel):
     limit: int = Field(5, ge=1, le=100)
-    job_ids: list[str] | None = None
-    category: str = "data_engineering"
+    job_ids: list[Annotated[str, Field(min_length=1, max_length=256)]] | None = Field(
+        None, max_length=100
+    )
+    category: str = Field("data_engineering", min_length=1, max_length=100)
 
 
 class RunBatchIngestionArgs(_StrictModel):
     # Defaults follow the handler (what actually runs), not the old
     # schema text (which advertised "Data Engineer Spark" / "Remote").
-    search_term: str = "Data Engineer"
-    location: str = "United States"
+    search_term: str = Field("Data Engineer", min_length=1, max_length=200)
+    location: str = Field("United States", min_length=1, max_length=200)
     results_wanted: int = Field(15, ge=1, le=100)
     hours_old: int = Field(48, ge=1, le=720)
-    job_category: str = "data_engineering"
+    job_category: str = Field("data_engineering", min_length=1, max_length=100)
     c2c_only: bool = False
 
 
 class StageAgentJobItem(_StrictModel):
     """One staged posting. Title/company/job_url are required; the rest
-    is typed where known. Extra fields are ALLOWED (not forbidden):
-    the tool's own contract preserves arbitrary detail fields
-    (workplace, duration, rate text, poster/recruiter, apply method)
-    into the row's metadata, so a strict item model would break real
-    callers. model_dump() carries the extras through untouched."""
+    is typed where known. Extra fields are ALLOWED (bounded to <=20 keys
+    and <=2000 serialized chars per value) so real callers can preserve
+    detail fields (workplace, duration, rate text, poster/recruiter,
+    apply method) into metadata without allowing unbounded payloads."""
 
     model_config = ConfigDict(extra="allow")
 
-    title: str = Field(..., min_length=1)
-    company: str = Field(..., min_length=1)
-    job_url: str = Field(..., min_length=1)
-    location: str | None = None
-    source: str | None = None
-    description: str | None = None
-    employment_type: str | None = None
-    sponsorship: str | None = None
-    date_posted: str | None = None
+    title: str = Field(..., min_length=1, max_length=300)
+    company: str = Field(..., min_length=1, max_length=300)
+    job_url: str = Field(..., min_length=1, max_length=2048, pattern=r"^https?://")
+    location: str | None = Field(None, max_length=300)
+    source: str | None = Field(None, max_length=100)
+    description: str | None = Field(None, max_length=50_000)
+    employment_type: str | None = Field(None, max_length=100)
+    sponsorship: str | None = Field(None, max_length=100)
+    date_posted: str | None = Field(None, max_length=100)
+
+    @model_validator(mode="after")
+    def _bound_extra_metadata(self) -> "StageAgentJobItem":
+        extras = self.model_extra or {}
+        if len(extras) > 20:
+            raise ValueError("at most 20 extra metadata fields are allowed per job")
+        for key, value in extras.items():
+            if len(str(key)) > 64:
+                raise ValueError(f"extra field name '{key[:32]}...' exceeds 64 characters")
+            if len(json.dumps(value, default=str)) > 2000:
+                raise ValueError(f"extra field '{key}' exceeds 2000 characters")
+        return self
 
 
 class StageAgentJobsArgs(_StrictModel):
@@ -187,22 +201,22 @@ class StageAgentJobsArgs(_StrictModel):
     jobs: Annotated[list[StageAgentJobItem], BeforeValidator(_coerce_json_string)] = Field(
         ..., min_length=1, max_length=100
     )
-    job_category: str = "data_engineering"
+    job_category: str = Field("data_engineering", min_length=1, max_length=100)
     run_evaluation: bool = True
-    default_source: str = "Agent"
+    default_source: str = Field("Agent", min_length=1, max_length=100)
 
 
 class ProcessJobAlertDraftArgs(_StrictModel):
-    whatsapp_text: str = Field(..., min_length=1)
-    helper_name: str = Field(..., min_length=1)
-    helper_email: str | None = None
-    helper_company: str | None = None
+    whatsapp_text: str = Field(..., min_length=1, max_length=50_000)
+    helper_name: str = Field(..., min_length=1, max_length=128)
+    helper_email: str | None = Field(None, max_length=256)
+    helper_company: str | None = Field(None, max_length=256)
     generate_assets: bool = False
 
 
 class RunEmailPipelineArgs(_StrictModel):
     limit: int = Field(5, ge=1, le=100)
-    job_category: str = "data_engineering"
+    job_category: str = Field("data_engineering", min_length=1, max_length=100)
 
 
 TOOL_ARGUMENT_MODELS: dict[str, type[_StrictModel]] = {

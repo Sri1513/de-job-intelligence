@@ -43,6 +43,11 @@ from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from src.core.prompt_safety import (
+    UNTRUSTED_DATA_RULE,
+    delimit_untrusted_text,
+    sanitize_inline_external,
+)
 from src.engine.llm_text import generate_text
 from src.synthesis.prompt_builder import build_job_tailoring_prompt
 
@@ -144,9 +149,17 @@ def _build_draft_prompt(state: TailoringState) -> str:
     bundle = state.get("bundle", {})
     meta = bundle.get("job_metadata", {})
     guidelines = bundle.get("tailoring_guidelines", {})
+    safe_title = sanitize_inline_external(meta.get("title", ""))
+    safe_company = sanitize_inline_external(meta.get("company", ""))
+    fenced_target = delimit_untrusted_text(
+        f"Title: {safe_title}\nCompany: {safe_company}",
+        label="untrusted_target_role",
+    )
     lines = [
         "Write the tailored resume content for this role.",
-        f"Role: {meta.get('title', '')} at {meta.get('company', '')}.",
+        UNTRUSTED_DATA_RULE,
+        "Target Role (untrusted external data):",
+        fenced_target,
         f"Candidate: {CANDIDATE_NAME}.",
         "Contact block — use EXACTLY this for any contact details. "
         "Never invent an email, phone number, or profile link.",

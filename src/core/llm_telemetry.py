@@ -110,6 +110,10 @@ def record_llm_call(
     if not _enabled():
         return
     try:
+        if correlation_id is None:
+            from src.protocols.audit import get_correlation_id
+
+            correlation_id = get_correlation_id()
         cost = estimate_cost_usd(
             kind=kind,
             model=model,

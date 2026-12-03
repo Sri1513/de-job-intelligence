@@ -43,6 +43,7 @@ def test_search_defaults_applied():
         "min_score": 0,
         "status": "ALL",
         "limit": 10,
+        "offset": 0,
     }
 
 

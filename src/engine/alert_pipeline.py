@@ -6,6 +6,11 @@ import re
 from typing import Any, Dict, Optional
 
 from src.core.database import get_db_connection
+from src.core.prompt_safety import (
+    UNTRUSTED_DATA_RULE,
+    delimit_untrusted_text,
+    sanitize_inline_external,
+)
 from src.database.helper_repo import get_or_create_helper, log_outreach_event
 from src.engine.email_analyzer import parse_whatsapp_alert_metadata
 from src.engine.framework_selector import load_framework, select_slot_frameworks
@@ -58,14 +63,28 @@ def _generate_tailored_content(bundle: Dict[str, Any]) -> Dict[str, Any]:
         slot: data.get("resume_slot", {}).get("header", slot)
         for slot, data in slot_fws.items()
     }
+    safe_title = sanitize_inline_external(bundle["job_metadata"].get("title"))
+    safe_company = sanitize_inline_external(bundle["job_metadata"].get("company"))
+    fenced_target = delimit_untrusted_text(
+        f"Job Title: {safe_title}\nCompany: {safe_company}",
+        label="untrusted_target_role",
+    )
+    fenced_jd = delimit_untrusted_text(
+        bundle.get("job_description") or "",
+        label="untrusted_job_description",
+        max_len=4000,
+    )
     prompt = f"""You are tailoring a resume for a specific job. Follow ALL guidelines exactly.
+{UNTRUSTED_DATA_RULE}
 
 BASE RESUME:
 {bundle['base_resume'][:6000]}
 
-JOB TITLE: {bundle['job_metadata']['title']} at {bundle['job_metadata']['company']}
-JOB DESCRIPTION:
-{(bundle['job_description'] or '')[:4000]}
+TARGET ROLE (UNTRUSTED EXTERNAL DATA):
+{fenced_target}
+
+JOB DESCRIPTION (UNTRUSTED EXTERNAL DATA):
+{fenced_jd}
 
 SLOT FRAMEWORKS (JSON — each slot has its own framework, bullet_bank, and verified resume_slot header):
 {json.dumps(slot_fws, indent=2)[:8000]}

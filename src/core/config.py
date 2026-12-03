@@ -97,7 +97,11 @@ class Settings(BaseSettings):
     #   / email tools return immediately so the timeout never bites them.
     MCP_MAX_REQUEST_BYTES: int = 1_048_576
     MCP_ALLOWED_ORIGINS: str = "https://jobs.sriomkar.com,https://sriomkar.com"
+    MCP_ALLOWED_HOSTS: str = ""
     MCP_RATE_LIMIT_PER_MINUTE: int = 60
+    MCP_OAUTH_RATE_LIMIT_PER_MINUTE: int = 20
+    MCP_PUBLIC_RATE_LIMIT_PER_MINUTE: int = 60
+    MCP_OLLAMA_RATE_LIMIT_PER_MINUTE: int = 60
     MCP_TOOL_TIMEOUT_SECONDS: float = 30.0
 
     # Admin API (remote diagnostics for the AI operator). When empty, the

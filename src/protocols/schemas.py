@@ -3,6 +3,12 @@ MCP_TOOLS = [
     {
         "name": "prepare_job_tailoring_prompt",
         "description": "Fetches job specifications from PostgreSQL, applies 5-phase company architectural RAG frameworks, and returns tailoring prompt guidelines with dynamic phase weighting.",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -17,6 +23,12 @@ MCP_TOOLS = [
     {
         "name": "run_tailoring_graph",
         "description": "Runs the LangGraph tailoring graph for one job (retrieve, rank, draft, verify) and returns the verified draft with its selected bullets and verification result. Gated on TAILORING_GRAPH_ENABLED.",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -31,6 +43,12 @@ MCP_TOOLS = [
     {
         "name": "export_tailored_resume",
         "description": "Synthesizes tailored resume content into a standardized Google Document using OAuth 2.0, enforcing the 66-token template and Google XYZ formatting.",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -49,6 +67,12 @@ MCP_TOOLS = [
     {
         "name": "get_job_details",
         "description": "Retrieves full metadata and description for a specific job from PostgreSQL.",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -63,6 +87,12 @@ MCP_TOOLS = [
     {
         "name": "search_saved_jobs",
         "description": "Searches stored jobs in PostgreSQL by category, minimum match score, or status.",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -86,12 +116,23 @@ MCP_TOOLS = [
                     "description": "Maximum records to return",
                     "default": 10,
                 },
+                "offset": {
+                    "type": "integer",
+                    "description": "Pagination offset (0-10000)",
+                    "default": 0,
+                },
             },
         },
     },
     {
         "name": "retry_job_evaluations",
         "description": "Triggers background evaluation for jobs marked as PENDING or FAILED using rate-paced Gemini evaluation batches.",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -106,6 +147,12 @@ MCP_TOOLS = [
     {
         "name": "run_batch_ingestion",
         "description": "Scrapes and stages new jobs from LinkedIn/Indeed/Glassdoor, prevents duplicates, computes zero-cost local TF-IDF match scores, and saves to PostgreSQL.",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -147,6 +194,12 @@ MCP_TOOLS = [
             "Do NOT use this tool for scraped/JobSpy rows — that path is run_batch_ingestion, "
             "unchanged. Do not run two staging calls at once for the same jobs."
         ),
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -196,6 +249,12 @@ MCP_TOOLS = [
     {
         "name": "process_job_alert_draft",
         "description": "Parses a WhatsApp job alert snippet, registers or looks up the helper, and logs everything to PostgreSQL. By default it does NOT generate the tailored resume or the outreach email draft — pass generate_assets=true only when the user explicitly asks for them, in which case it tailors the resume into 'Resumes and Cover Letters/<Company>/Sri Omkar - Data Engineer' and creates a dynamic Gmail draft with the helper in CC.",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -228,6 +287,12 @@ MCP_TOOLS = [
     {
         "name": "run_email_pipeline",
         "description": "Pulls recent LinkedIn job alerts from Gmail, widens metadata via JobSpy scraper, stages raw jobs with deduplication, and triggers Gemini AI evaluation.",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -248,6 +313,12 @@ MCP_TOOLS = [
     {
         "name": "queue_job_for_application",
         "description": "Flags a saved job as QUEUED for autonomous browser-based autofill.",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -262,6 +333,12 @@ MCP_TOOLS = [
     {
         "name": "run_application_worker",
         "description": "Executes the browser agent to autofill queued job applications and gate them for human review.",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -279,6 +356,12 @@ MCP_TOOLS = [
     {
         "name": "pin_lockscreen_job",
         "description": "Pins one saved job as the lock-screen dream job: GET /api/lockscreen/current returns it first until it closes, is rejected, or is applied, then falls back to the automatic pick. The job must exist, be IDLE, have a known posted date with its 7-day deadline still live, and not be verified closed/rejected/applied. Replaces any previous pin (one job on the lock screen at a time).",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -298,6 +381,12 @@ MCP_TOOLS = [
     {
         "name": "clear_lockscreen_pin",
         "description": "Removes the pinned lock-screen job, if any; the next /api/lockscreen/current call falls back to the automatic pick.",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {},
@@ -306,6 +395,12 @@ MCP_TOOLS = [
     {
         "name": "mark_job_milestone",
         "description": "Marks one lock-screen milestone done (or re-opens it) for a saved job: the lock-screen page reads scout.job_milestones, so this is how the owner or Gemini drives the check-offs. The seven milestones, in page order: saved, fit_check, package_built, package_assets (the 'Resume · Cover letter · Outreach' sub-line), submitted, follow_up, reply_expected. Returns the job's full milestone board.",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -334,6 +429,12 @@ MCP_TOOLS = [
     {
         "name": "list_job_milestones",
         "description": "Returns all seven lock-screen milestones for a saved job with their done-states, in page order, as the page renders them. Missing rows read as not done, except 'saved', which is done by definition.",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {

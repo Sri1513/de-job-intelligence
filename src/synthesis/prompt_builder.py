@@ -9,6 +9,11 @@ from typing import Any, Dict
 
 from src.core.config import settings
 from src.core.database import get_db_connection
+from src.core.prompt_safety import (
+    UNTRUSTED_DATA_RULE,
+    delimit_untrusted_text,
+    sanitize_inline_external,
+)
 from src.engine.company_context import build_acronym_rule, select_company_context
 from src.engine.framework_selector import (
     load_framework,
@@ -108,7 +113,18 @@ def build_whatsapp_outreach_prompt(
     the alignment bullets MUST be drawn from it — nothing invented. When
     empty, the prompt behaves exactly as before.
     """
-    salutation_target = f"Hi {recruiter_name}," if recruiter_name else "Hi Hiring Team,"
+    safe_company = sanitize_inline_external(company_name, max_len=200)
+    safe_title = sanitize_inline_external(job_title, max_len=200)
+    safe_recruiter = sanitize_inline_external(recruiter_name, max_len=100) if recruiter_name else None
+    salutation_target = f"Hi {safe_recruiter}," if safe_recruiter else "Hi Hiring Team,"
+
+    fenced_target_context = delimit_untrusted_text(
+        f"Company: {safe_company}\n"
+        f"Job Title: {safe_title}\n"
+        f"Recruiter First Name: {safe_recruiter or 'Unknown'}\n"
+        f"Details/Requirements:\n{extracted_jd or ''}",
+        label="untrusted_job_alert",
+    )
 
     framework_block = (
         f"\n    - Selected Resume Framework: {framework_context}\n"
@@ -147,23 +163,21 @@ def build_whatsapp_outreach_prompt(
 
     return f"""
     You are Sri Omkar D, a Senior Data Engineer with 7+ years of experience specializing in PySpark, AWS, distributed lakehouses, and Apache Airflow.
-    
-    TARGET CONTEXT:
-    - Company: {company_name}
-    - Job Title: {job_title}
-    - Recruiter First Name: {recruiter_name or "Unknown"}
-    - Details/Requirements: {extracted_jd}
+    {UNTRUSTED_DATA_RULE}
+
+    TARGET CONTEXT (UNTRUSTED EXTERNAL DATA):
+    {fenced_target_context}
     - Resume Link: {resume_url}{framework_block}{bank_block}
 
     INSTRUCTIONS FOR EMAIL GENERATION:
     You must structure the email to strictly match Sri Omkar's proven high-converting outreach format:
 
     1. SUBJECT LINE:
-       Format: "Application for {job_title} – {company_name} – Sri Omkar D"
+       Format: "Application for {safe_title} – {safe_company} – Sri Omkar D"
 
     2. EMAIL BODY:
        - SALUTATION: "{salutation_target}"
-       - OPENING: "I hope you are having a great day." followed by "I am reaching out regarding the {job_title} position at {company_name}. With over 7 years of hands-on data engineering experience designing, building, and optimizing scalable batch and near-real-time data pipelines across cloud platforms, I am confident in my ability to deliver immediate value to your client's team."
+       - OPENING: "I hope you are having a great day." followed by "I am reaching out regarding the {safe_title} position at {safe_company}. With over 7 years of hands-on data engineering experience designing, building, and optimizing scalable batch and near-real-time data pipelines across cloud platforms, I am confident in my ability to deliver immediate value to your client's team."
        - ALIGNMENT BULLETS SECTION: Include the exact header line: 
          "A summary of how my technical background aligns with your core requirements:"
          Followed by 4 bullet points (using bullet character '• ') with bold subheadings before colons (e.g., "• ETL/ELT & Distributed Processing: ...").
@@ -543,10 +557,15 @@ def build_job_tailoring_prompt(
             "tailoring_signals": target_signals,
         },
         "job_description": job.get("description"),
+        "job_description_delimited": delimit_untrusted_text(
+            job.get("description") or "",
+            label="untrusted_job_description",
+        ),
         "base_resume": base_resume,
         "slot_frameworks": slot_ids,
         "lead_framework_id": slot_ids["job1"],
         "tailoring_guidelines": {
+            "untrusted_input_policy": UNTRUSTED_DATA_RULE,
             "core_architectural_boundaries": role_config.get("boundaries", ""),
             "static_bridging_rules": role_config.get("bridging_rules", ""),
             "domain_adaptation": "Adapt terminology to target employer (e.g., High Volume = self-healing, low-latency streaming; Financial = audit trails, KMS).",

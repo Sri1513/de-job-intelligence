@@ -37,24 +37,46 @@ from src.workers.email_pipeline import run_email_pipeline
 logger = logging.getLogger("de-job-intelligence.dispatcher")
 
 
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcards so caller strings match literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _search_jobs(
-    category: str = "data_engineering", min_score: int = 0, status: str = "ALL", limit: int = 10
+    category: str = "data_engineering",
+    min_score: int = 0,
+    status: str = "ALL",
+    limit: int = 10,
+    offset: int = 0,
 ) -> list:
-    conditions = ["job_category ILIKE %s"]
-    params = [f"%{category}%"]
+    conditions = ["job_category ILIKE %s ESCAPE '\\\\'"]
+    params: list[Any] = [f"%{_escape_like(category)}%"]
 
     if status and status.upper() != "ALL":
         conditions.append("ai_status = %s")
         params.append(status.upper())
+
+    score_expr = (
+        "CASE WHEN btrim(fit_score::text) ~ '^[0-9]+(\\.[0-9]+)?$' "
+        "THEN btrim(fit_score::text)::numeric ELSE NULL END"
+    )
+    if min_score > 0:
+        conditions.append(f"{score_expr} >= %s")
+        params.append(min_score)
+
+    offset_clause = ""
+    params.append(limit)
+    if offset > 0:
+        offset_clause = " OFFSET %s"
+        params.append(offset)
 
     query = f"""
         SELECT job_id, title, company, location, is_remote, fit_score, ai_status, saved_at, job_url, apply_status
         FROM saved_jobs
         WHERE {" AND ".join(conditions)}
         ORDER BY saved_at DESC NULLS LAST
-        LIMIT %s;
+        LIMIT %s{offset_clause};
     """
-    params.append(limit)
 
     with get_db_connection() as conn:
         with conn.cursor() as cur:
@@ -201,7 +223,8 @@ async def _handle_search_saved_jobs(arguments: Dict[str, Any]) -> Any:
     min_score = arguments.get("min_score", 0)
     status = arguments.get("status", "ALL")
     limit = arguments.get("limit", 10)
-    return await asyncio.to_thread(_search_jobs, category, min_score, status, limit)
+    offset = arguments.get("offset", 0)
+    return await asyncio.to_thread(_search_jobs, category, min_score, status, limit, offset)
 
 
 async def _handle_queue_job_for_application(arguments: Dict[str, Any]) -> Any:
@@ -689,8 +712,9 @@ async def dispatch_tool_call(tool_name: str, arguments: Dict[str, Any], scopes=N
     handler = TOOL_HANDLERS.get(tool_name)
     if handler is None:
         return {"error": f"Unknown tool: '{tool_name}'"}
-    require_tool_scope(tool_name, scopes)
+    require_tool_scope(tool_name, scopes, arguments)
     arguments = validate_tool_arguments(tool_name, arguments)
+    require_tool_scope(tool_name, scopes, arguments)
     if tool_name in ASYNC_PIPELINE_TOOLS:
         return _start_pipeline_run(tool_name, handler, arguments)
     return await handler(arguments)

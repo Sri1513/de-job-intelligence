@@ -4,6 +4,7 @@ import logging
 import warnings
 from typing import Any
 
+from src.core.prompt_safety import UNTRUSTED_DATA_RULE, delimit_untrusted_text
 from src.core.utils import get_cached_resume
 from src.engine.llm_text import generate_text
 
@@ -11,9 +12,10 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 
 logger = logging.getLogger("de-job-intelligence.analyzer")
 
-ANALYSIS_SYSTEM_PROMPT = """
+ANALYSIS_SYSTEM_PROMPT = f"""
 You are an expert technical recruiter and Senior Data Engineering evaluation agent.
 Analyze the following Job Description against the Candidate's Master Profile.
+{UNTRUSTED_DATA_RULE}
 
 Evaluate:
 1. match_score (integer between 0 and 100) based strictly on tech stack alignment.
@@ -23,13 +25,13 @@ Evaluate:
 5. summary_rationale (concise 2-sentence summary of candidate fit).
 
 Output MUST be strict JSON matching this schema:
-{
+{{
   "match_score": 85,
   "key_matches": ["Apache Spark", "Python", "Snowflake"],
   "missing_skills": ["Kafka"],
   "role_focus": "CORE_DE",
   "summary_rationale": "Strong fit for distributed compute requirements."
-}
+}}
 Do not wrap output in markdown codeblocks. Return valid JSON only.
 """
 
@@ -63,12 +65,13 @@ def evaluate_job_fit(
         }
 
     resume = get_cached_resume(category_slug)
+    fenced_jd = delimit_untrusted_text(job_description, label="untrusted_job_description")
     user_content = f"""
 --- CANDIDATE MASTER PROFILE ---
 {resume}
 
---- TARGET JOB DESCRIPTION ---
-{job_description}
+--- TARGET JOB DESCRIPTION (UNTRUSTED EXTERNAL DATA) ---
+{fenced_jd}
 """
 
     # Config-driven failover chain (config/llm.yaml): tries providers in order,
