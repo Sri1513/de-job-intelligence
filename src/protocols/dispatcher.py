@@ -49,7 +49,7 @@ def _search_jobs(
     limit: int = 10,
     offset: int = 0,
 ) -> list:
-    conditions = ["job_category ILIKE %s ESCAPE '\\\\'"]
+    conditions = ["job_category ILIKE %s ESCAPE '\\'"]
     params: list[Any] = [f"%{_escape_like(category)}%"]
 
     if status and status.upper() != "ALL":
