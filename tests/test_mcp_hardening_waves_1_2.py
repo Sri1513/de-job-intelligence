@@ -530,7 +530,8 @@ def test_search_jobs_escapes_like_and_pushes_min_score_and_offset_to_sql(monkeyp
     monkeypatch.setattr(dispatcher_module, "get_db_connection", lambda: _Conn())
     _search_jobs(category="data_%\\eng", min_score=75, limit=20, offset=40)
     sql, params = seen[0]
-    assert "ESCAPE '\\\\'" in sql
+    assert r"ESCAPE '\'" in sql
+    assert r"ESCAPE '\\'" not in sql
     assert "btrim(fit_score::text)" in sql
     assert "OFFSET %s" in sql
     assert params == ("%data\\_\\%\\\\eng%", 75, 20, 40)
