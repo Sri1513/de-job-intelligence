@@ -1567,7 +1567,7 @@ async def api_skills_demographics(request: Request) -> JSONResponse:
     category = request.query_params.get("category", "data_engineering")
     limit_param = request.query_params.get("limit", "10")
 
-    query = "SELECT metadata FROM saved_jobs WHERE job_category ILIKE %s ESCAPE '\\\\';"
+    query = "SELECT metadata FROM saved_jobs WHERE job_category ILIKE %s ESCAPE '\\';"
 
     skill_aliases = {
         "spark": "Apache Spark",
