@@ -311,3 +311,13 @@ def test_dashboard_template_hides_visa_badge_when_null():
     assert "Visa: ${job.sponsorship || 'Not Mentioned'}" in template
     assert "Visa: ${job.sponsorship == null" not in template
 
+
+def test_dashboard_template_exposes_open_graph_preview():
+    root = Path(__file__).parent.parent
+    template = (root / "src/dashboard/templates/dashboard.html").read_text()
+    assert 'property="og:image" content="https://jobs.sriomkar.com/static/og-preview.png"' in template
+    assert 'property="og:title"' in template
+    assert 'name="twitter:card" content="summary_large_image"' in template
+    assert (root / "src/dashboard/static/og-preview.png").exists()
+
+
