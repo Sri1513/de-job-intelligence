@@ -300,3 +300,14 @@ def test_alerts_authed_response_has_bodies(monkeypatch):
     client = _client(monkeypatch)
     r = client.get("/api/whatsapp-alerts", headers=_auth())
     assert r.json()[0]["whatsapp_raw"] == "Hi, we have a role"
+
+
+def test_dashboard_template_hides_visa_badge_when_null():
+    template = (
+        Path(__file__).parent.parent
+        / "src/dashboard/templates/dashboard.html"
+    ).read_text()
+    assert "${job.sponsorship != null ? `" in template
+    assert "Visa: ${job.sponsorship || 'Not Mentioned'}" in template
+    assert "Visa: ${job.sponsorship == null" not in template
+
