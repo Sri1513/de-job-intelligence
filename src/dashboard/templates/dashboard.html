@@ -553,19 +553,19 @@
                                 ${job.employment_type || 'Unknown'}
                             </span>
                         </div>
+                        ${job.sponsorship != null ? `
                         <div>
                             <span class="px-2 py-0.5 rounded text-[10px] font-semibold ${
-                                job.sponsorship == null
-                                    ? 'bg-slate-800 text-slate-400 border border-slate-700'
-                                    : job.sponsorship === 'Available' 
-                                    ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' 
+                                job.sponsorship === 'Available'
+                                    ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
                                     : (job.sponsorship === 'Not Available' || job.sponsorship === 'No Sponsorship')
-                                    ? 'bg-rose-950 text-rose-300 border border-rose-800' 
+                                    ? 'bg-rose-950 text-rose-300 border border-rose-800'
                                     : 'bg-blue-950 text-blue-300 border border-blue-800'
                             }">
-                                Visa: ${job.sponsorship == null ? '🔒' : (job.sponsorship || 'Not Mentioned')}
+                                Visa: ${job.sponsorship || 'Not Mentioned'}
                             </span>
                         </div>
+                        ` : ''}
                         <div>
                             <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">
                                 Status: <span class="${job.status == null ? 'text-slate-400' : (isApplied ? 'text-emerald-400 font-bold' : 'text-slate-300')}">${job.status == null ? '🔒' : (job.status || 'saved')}</span>
