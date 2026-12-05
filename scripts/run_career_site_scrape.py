@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.core.database import get_db_connection  # noqa: E402
 from src.engine.jd_skill_extractor import skill_ids as jd_skill_ids  # noqa: E402
 from src.engine.pipeline_utils import _is_real_description, stage_raw_jobs  # noqa: E402
+from src.engine.scraper import maybe_scraper_proxy  # noqa: E402
 from src.ingestion.career_sites import (  # noqa: E402
     CompanyConfig,
     get_adapter,
@@ -285,13 +286,20 @@ def main(argv: list[str] | None = None) -> int:
     total_new = 0
     for company in enabled:
         print(f"Scraping {company.name} ({company.ats})...")
-        summary = scrape_company(
-            company,
-            config.title_match,
-            args.limit,
-            live,
-            with_descriptions=args.descriptions,
-        )
+        # Route this company's HTTP work (listing search + description
+        # fetches) through the residential proxy when reachable
+        # (SCRAPER_PROXY_URL, e.g. Tinyproxy on de-lab). The adapter's
+        # requests session picks the proxy up from the env vars this
+        # context manager sets. Fail-open: an unreachable proxy logs
+        # and scrapes direct, exactly as before this change.
+        with maybe_scraper_proxy():
+            summary = scrape_company(
+                company,
+                config.title_match,
+                args.limit,
+                live,
+                with_descriptions=args.descriptions,
+            )
         total_new += summary["new"]
         if summary["error"]:
             any_error = True

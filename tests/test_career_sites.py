@@ -6,7 +6,8 @@ normalization (fixture = the real Intel CXS response shape, verified
 2026-12-01), Eightfold response parsing and normalization (fixtures =
 the real Starbucks PCSX responses, verified 2026-12-02), job_id
 uniqueness, posted-date parsing, runner dedup, rate-limit backoff, and
-the stage_raw_jobs allow_provided_job_id flag.
+the stage_raw_jobs allow_provided_job_id flag, and main() routing every
+scrape through the residential proxy.
 No live network, no live DB: HTTP is mocked, the DB is a FakeCursor.
 """
 import json
@@ -1101,3 +1102,59 @@ def test_config_starbucks_enabled_live():
     assert company.params["domain"] == "starbucks.com"
     # And the adapter must actually resolve for it.
     assert isinstance(get_adapter(company), EightfoldAdapter)
+
+
+def test_main_scrapes_inside_scraper_proxy(monkeypatch):
+    """main() routes every company's scrape through maybe_scraper_proxy.
+
+    Regression test for the Intel 429s (Dec 2026): the career-site runner
+    never entered the proxy context, so its traffic went direct from the
+    VM's Oracle IP while the old JobSpy path used the residential proxy.
+    """
+    from types import SimpleNamespace
+
+    entered = []
+
+    class _RecordingProxy:
+        def __enter__(self):
+            entered.append(True)
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(
+        run_career_site_scrape, "maybe_scraper_proxy",
+        lambda: _RecordingProxy(),
+    )
+    config = SimpleNamespace(
+        companies=[
+            _company(),
+            _company(name="Capital One", slug="capital-one"),
+        ],
+        title_match=("data engineer",),
+    )
+    monkeypatch.setattr(
+        run_career_site_scrape,
+        "load_career_sites_config",
+        lambda path: config,
+    )
+    called = []
+
+    def _fake_scrape(company, title_match, limit, live, with_descriptions):
+        called.append(company.slug)
+        return {
+            "company": company.name,
+            "fetched": 1,
+            "data_role": 1,
+            "new": 1,
+            "skipped": 0,
+            "descriptions": 1,
+            "desc_failed": 0,
+            "error": None,
+        }
+
+    monkeypatch.setattr(run_career_site_scrape, "scrape_company", _fake_scrape)
+    assert run_career_site_scrape.main(["--dry-run"]) == 0
+    assert called == ["intel", "capital-one"]
+    assert entered == [True, True]  # once per company, around the scrape
