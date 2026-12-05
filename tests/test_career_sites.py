@@ -295,7 +295,7 @@ def test_workday_normalize_intel_posting():
     assert job["location"] == "2 Locations"
     assert job["job_url"] == (
         "https://intel.wd1.myworkdayjobs.com"
-        "/job/US-Arizona-Phoenix/Data-Scientist-Statistician_JR0283881"
+        "/External/job/US-Arizona-Phoenix/Data-Scientist-Statistician_JR0283881"
     )
     assert job["source"] == "career-site"
     assert job["date_posted"] == (date.today() - timedelta(days=5)).isoformat()
