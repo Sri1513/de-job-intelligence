@@ -114,7 +114,7 @@ class WorkdayAdapter(CareerSiteAdapter):
             "title": (raw.get("title") or "").strip(),
             "company": self.company.name,
             "location": (raw.get("locationsText") or "United States").strip(),
-            "job_url": self.base_url + (raw.get("externalPath") or ""),
+            "job_url": f"{self.base_url}/{self.site}" + (raw.get("externalPath") or ""),
             "source": "career-site",
             "description": "",
             "date_posted": posted.isoformat() if posted else None,
