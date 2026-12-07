@@ -1,0 +1,20 @@
+# Multi-Track Job Scout (jobs.sriomkar.com)
+
+> Production AI-agent job intelligence portal and Model Context Protocol (MCP) dashboard built by **Sri Omkar Dumpa** ([sriomkar.com](https://sriomkar.com/)) and self-hosted on Oracle Cloud Infrastructure (OCI). Exposes public read-only job market telemetry, an interactive JSON-RPC 2.0 MCP chat assistant (`Ask Market Intelligence`), Hybrid RAG skill analytics, and a live countdown lockscreen API.
+
+## Core Portal & Machine-Readable Endpoints
+- [Live Job Intelligence Portal](https://jobs.sriomkar.com/): Main dashboard tracking Data Engineering and DevOps/Cloud postings with fit scores, skill gaps, and the live MCP market chat drawer.
+- [Full Markdown Architecture & API Reference](https://jobs.sriomkar.com/llms-full.txt): Single-file plain-Markdown specification of `jobs.sriomkar.com` and `de-job-intelligence` optimized for single-GET LLM ingestion.
+- [Owner Portfolio](https://sriomkar.com/): Full engineering background, enterprise ETL/lakehouse case studies, and resume ([sriomkar.com/llms-full.txt](https://sriomkar.com/llms-full.txt)).
+
+## Interactive Views & Live MCP Surfaces
+- [Application Review Gate](https://jobs.sriomkar.com/applications): Human-in-the-loop review queue backed by `SELECT ... FOR UPDATE SKIP LOCKED` worker claims (private agent state redacted when unauthenticated).
+- [Engine Progress & AI FinOps](https://jobs.sriomkar.com/engine-progress): Cloud LLM failover telemetry (`Gemini Free -> Groq -> Paid Apply`) logged in PostgreSQL `scout.llm_telemetry_ledger`.
+- [AI Skill Audit](https://jobs.sriomkar.com/audit) & [Skill Demographics](https://jobs.sriomkar.com/skills-analytics): Live matched vs. missing skill gap analysis across tracked postings.
+- [Public Read-Only MCP Server](https://mcp.sriomkar.com/public/mcp): Unauthenticated JSON-RPC 2.0 MCP endpoint exposing 3 Resources, 2 Prompts, and 1 Tool backed by a least-privilege PostgreSQL read-only role (`mcp_dashboard_reader`) over 3 sanitized views.
+- [Dream Job Countdown Lockscreen API](https://jobs.sriomkar.com/api/lockscreen/current): Public showcase endpoint returning the active pinned or top-scoring job deadline URL.
+
+## Owner & Source Code
+- [GitHub Repository (`Sri1513/de-job-intelligence`)](https://github.com/Sri1513/de-job-intelligence): Full source code, 878+ automated tests, RAGAS `>= 0.85` eval gate, and hardened Docker Compose topology.
+- [Databricks Certified Data Engineer Professional](https://credentials.databricks.com/7c94842e-e9d8-47b6-9e4c-b4dc21060d4b): Active Databricks Professional certification (Dec 2026 – Dec 2028).
+- [AWS Certified Solutions Architect – Associate](https://www.credly.com/badges/019a192d-fb81-4a58-a612-a1226630e8e5/public_url): Active AWS credential via Credly.

@@ -3,9 +3,12 @@ import base64
 import contextlib
 import functools
 import hmac
+import io
 import json
 import logging
+import os
 import re
+import tempfile
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -36,6 +39,9 @@ logger = logging.getLogger("de-job-intelligence.dashboard")
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BASE_DIR.parent.parent
 TEMPLATES_DIR = BASE_DIR / "templates"
+STATIC_DIR = BASE_DIR / "static"
+BACKGROUNDS_DIR = STATIC_DIR / "backgrounds"
+BACKGROUNDS_DIR.mkdir(parents=True, exist_ok=True)
 SCREENSHOTS_DIR = PROJECT_ROOT / "data" / "screenshots"
 SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -154,14 +160,74 @@ def serialize_for_json(obj):
     return obj
 
 
-async def dashboard_view(request: Request) -> HTMLResponse:
-    """Renders the main dashboard shell."""
+_LLM_LINK_HEADER = (
+    '<https://jobs.sriomkar.com/llms.txt>; rel="alternate"; type="text/plain", '
+    '<https://jobs.sriomkar.com/llms-full.txt>; rel="alternate"; type="text/markdown"'
+)
+
+
+def _parse_accept_quality(accept_header: str, target_type: str) -> float:
+    best = -1.0
+    for raw_range in accept_header.split(","):
+        part = raw_range.strip().lower()
+        if not part:
+            continue
+        segments = [seg.strip() for seg in part.split(";")]
+        if segments[0] != target_type:
+            continue
+        q = 1.0
+        for param in segments[1:]:
+            if param.startswith("q="):
+                try:
+                    q = float(param[2:])
+                except ValueError:
+                    pass
+        if q > best:
+            best = q
+    return best
+
+
+def _prefers_markdown(accept_header: str) -> bool:
+    if not accept_header:
+        return False
+    lower = accept_header.lower()
+    if "text/markdown" not in lower:
+        return False
+    md_q = _parse_accept_quality(lower, "text/markdown")
+    if md_q <= 0:
+        return False
+    html_q = _parse_accept_quality(lower, "text/html")
+    return html_q < 0 or md_q >= html_q
+
+
+async def dashboard_view(request: Request) -> Response:
+    """Renders the main dashboard shell (or Markdown llms-full.txt for AI agents)."""
+    if _prefers_markdown(request.headers.get("accept", "")):
+        llms_full = STATIC_DIR / "llms-full.txt"
+        if llms_full.exists():
+            content = "" if request.method == "HEAD" else llms_full.read_text(encoding="utf-8")
+            return Response(
+                content=content,
+                media_type="text/markdown; charset=utf-8",
+                headers={
+                    "Vary": "Accept",
+                    "Link": _LLM_LINK_HEADER,
+                    "X-Content-Source": "llms-full.txt",
+                    "Access-Control-Allow-Origin": "*",
+                    "Cache-Control": "public, max-age=3600",
+                },
+            )
+
     category = request.query_params.get("category", "data_engineering")
-    return templates.TemplateResponse(
+    response = templates.TemplateResponse(
         request,
         "dashboard.html",
         {"current_category": category},
     )
+    existing_vary = response.headers.get("Vary")
+    response.headers["Vary"] = f"{existing_vary}, Accept" if existing_vary else "Accept"
+    response.headers.append("Link", _LLM_LINK_HEADER)
+    return response
 
 
 async def applications_view(request: Request) -> HTMLResponse:
@@ -1709,8 +1775,426 @@ async def api_login(request: Request) -> JSONResponse:
     return JSONResponse({"success": False}, status_code=401)
 
 
+async def llms_txt_view(request: Request) -> Response:
+    """Serves the curated AI index (/llms.txt) for LLM agents and search crawlers."""
+    path = STATIC_DIR / "llms.txt"
+    if not path.exists():
+        return Response("Not found", status_code=404)
+    content = "" if request.method == "HEAD" else path.read_text(encoding="utf-8")
+    return Response(
+        content=content,
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Cache-Control": "public, max-age=3600",
+        },
+    )
+
+
+async def llms_full_txt_view(request: Request) -> Response:
+    """Serves the full plain-Markdown portal documentation (/llms-full.txt)."""
+    path = STATIC_DIR / "llms-full.txt"
+    if not path.exists():
+        return Response("Not found", status_code=404)
+    content = "" if request.method == "HEAD" else path.read_text(encoding="utf-8")
+    return Response(
+        content=content,
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Cache-Control": "public, max-age=3600",
+        },
+    )
+
+
+async def robots_txt_view(request: Request) -> Response:
+    """Serves /robots.txt welcoming search engines and AI crawlers while blocking admin routes."""
+    body = (
+        "# Welcome search engines and AI agents.\n"
+        "# Curated AI index: https://jobs.sriomkar.com/llms.txt\n"
+        "# Full Markdown reference: https://jobs.sriomkar.com/llms-full.txt\n\n"
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /api/admin/\n\n"
+        "User-agent: GPTBot\n"
+        "Allow: /\n"
+        "Disallow: /api/admin/\n\n"
+        "User-agent: OAI-SearchBot\n"
+        "Allow: /\n"
+        "Disallow: /api/admin/\n\n"
+        "User-agent: ClaudeBot\n"
+        "Allow: /\n"
+        "Disallow: /api/admin/\n\n"
+        "User-agent: anthropic-ai\n"
+        "Allow: /\n"
+        "Disallow: /api/admin/\n\n"
+        "User-agent: PerplexityBot\n"
+        "Allow: /\n"
+        "Disallow: /api/admin/\n\n"
+        "User-agent: Google-Extended\n"
+        "Allow: /\n"
+        "Disallow: /api/admin/\n\n"
+        "Sitemap: https://jobs.sriomkar.com/sitemap.xml\n"
+    )
+    return Response(
+        content="" if request.method == "HEAD" else body,
+        media_type="text/plain; charset=utf-8",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+async def sitemap_xml_view(request: Request) -> Response:
+    """Serves /sitemap.xml for public dashboard pages and AI Markdown endpoints."""
+    urls = [
+        ("https://jobs.sriomkar.com/", "1.0"),
+        ("https://jobs.sriomkar.com/applications", "0.8"),
+        ("https://jobs.sriomkar.com/engine-progress", "0.8"),
+        ("https://jobs.sriomkar.com/audit", "0.7"),
+        ("https://jobs.sriomkar.com/skills-analytics", "0.7"),
+        ("https://jobs.sriomkar.com/llms.txt", "0.7"),
+        ("https://jobs.sriomkar.com/llms-full.txt", "0.7"),
+    ]
+    entries = "\n".join(
+        f"  <url>\n    <loc>{loc}</loc>\n    <priority>{prio}</priority>\n  </url>"
+        for loc, prio in urls
+    )
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{entries}\n"
+        "</urlset>\n"
+    )
+    return Response(
+        content="" if request.method == "HEAD" else xml,
+        media_type="application/xml; charset=utf-8",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+_ALLOWED_BG_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+_MIME_TO_BG_EXT = {
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+}
+_MAX_BG_UPLOAD_BYTES = 8 * 1024 * 1024
+
+BUILTIN_BACKGROUNDS = [
+    {
+        "id": "auto-nature",
+        "name": "Auto Orientation (Alpine ↔ Forest)",
+        "url": "/static/lockscreen-bg.webp",
+        "landscape_url": "/static/lockscreen-bg.webp",
+        "portrait_url": "/static/lockscreen-bg-forest.jpg",
+        "orientation": "auto",
+        "builtin": True,
+    },
+    {
+        "id": "glow",
+        "name": "Alpine Glow",
+        "url": "/static/lockscreen-bg.webp",
+        "landscape_url": "/static/lockscreen-bg.webp",
+        "portrait_url": "/static/lockscreen-bg.webp",
+        "orientation": "landscape",
+        "builtin": True,
+    },
+    {
+        "id": "forest",
+        "name": "Twilight Forest (Vertical)",
+        "url": "/static/lockscreen-bg-forest.jpg",
+        "landscape_url": "/static/lockscreen-bg-forest.jpg",
+        "portrait_url": "/static/lockscreen-bg-forest.jpg",
+        "orientation": "portrait",
+        "builtin": True,
+    },
+    {
+        "id": "fog",
+        "name": "Dolomites Fog",
+        "url": "/static/lockscreen-bg-fog.webp",
+        "landscape_url": "/static/lockscreen-bg-fog.webp",
+        "portrait_url": "/static/lockscreen-bg-fog.webp",
+        "orientation": "landscape",
+        "builtin": True,
+    },
+    {
+        "id": "rain",
+        "name": "Stormy Sky",
+        "url": "/static/lockscreen-bg-rain.jpg",
+        "landscape_url": "/static/lockscreen-bg-rain.jpg",
+        "portrait_url": "/static/lockscreen-bg-rain.jpg",
+        "orientation": "landscape",
+        "builtin": True,
+    },
+    {
+        "id": "mist",
+        "name": "Misty Peaks",
+        "url": "/static/lockscreen-bg-mist.jpg",
+        "landscape_url": "/static/lockscreen-bg-mist.jpg",
+        "portrait_url": "/static/lockscreen-bg-mist.jpg",
+        "orientation": "landscape",
+        "builtin": True,
+    },
+]
+
+
+def _humanize_bg_label(stem: str) -> str:
+    return " ".join(part.capitalize() for part in re.split(r"[-_]+", stem) if part) or "Custom Wallpaper"
+
+
+def _list_repo_backgrounds() -> list[dict]:
+    if not BACKGROUNDS_DIR.exists():
+        return []
+
+    paired: dict[str, dict[str, str]] = {}
+    standalone: list[dict] = []
+
+    for entry in sorted(BACKGROUNDS_DIR.iterdir(), key=lambda p: p.name.lower()):
+        if not entry.is_file() or entry.name.startswith("."):
+            continue
+        ext = entry.suffix.lower()
+        if ext not in _ALLOWED_BG_EXTS:
+            continue
+        url = f"/static/backgrounds/{entry.name}"
+        stem_lower = entry.stem.lower()
+        if stem_lower.endswith("-landscape"):
+            base_key = entry.stem[: -len("-landscape")].lower()
+            paired.setdefault(base_key, {})["landscape"] = url
+        elif stem_lower.endswith("-portrait"):
+            base_key = entry.stem[: -len("-portrait")].lower()
+            paired.setdefault(base_key, {})["portrait"] = url
+        else:
+            standalone.append(
+                {
+                    "id": f"repo-{entry.name}",
+                    "name": _humanize_bg_label(entry.stem),
+                    "url": url,
+                    "landscape_url": url,
+                    "portrait_url": url,
+                    "orientation": "auto",
+                    "builtin": False,
+                }
+            )
+
+    items: list[dict] = []
+    for base_key in sorted(paired):
+        pair = paired[base_key]
+        land = pair.get("landscape")
+        port = pair.get("portrait")
+        if land and port:
+            items.append(
+                {
+                    "id": f"repo-pair-{base_key}",
+                    "name": f"{_humanize_bg_label(base_key)} (Auto H/V)",
+                    "url": land,
+                    "landscape_url": land,
+                    "portrait_url": port,
+                    "orientation": "auto",
+                    "builtin": False,
+                }
+            )
+        elif land:
+            items.append(
+                {
+                    "id": f"repo-{base_key}-landscape",
+                    "name": f"{_humanize_bg_label(base_key)} (Horizontal)",
+                    "url": land,
+                    "landscape_url": land,
+                    "portrait_url": land,
+                    "orientation": "landscape",
+                    "builtin": False,
+                }
+            )
+        elif port:
+            items.append(
+                {
+                    "id": f"repo-{base_key}-portrait",
+                    "name": f"{_humanize_bg_label(base_key)} (Vertical)",
+                    "url": port,
+                    "landscape_url": port,
+                    "portrait_url": port,
+                    "orientation": "portrait",
+                    "builtin": False,
+                }
+            )
+
+    items.extend(standalone)
+    return items
+
+
+def _validate_uploaded_image(raw: bytes, ext: str) -> tuple[bool, str]:
+    if not raw:
+        return False, "Uploaded image is empty."
+    if len(raw) > _MAX_BG_UPLOAD_BYTES:
+        return False, f"Image exceeds {_MAX_BG_UPLOAD_BYTES // (1024 * 1024)} MB limit."
+
+    expected_formats = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP"}
+    expected_fmt = expected_formats.get(ext.lower())
+    if not expected_fmt:
+        return False, "Unsupported image extension. Allowed: .jpg, .jpeg, .png, .webp."
+
+    if expected_fmt == "JPEG" and not raw.startswith(b"\xff\xd8\xff"):
+        return False, "Invalid JPEG file header."
+    if expected_fmt == "PNG" and not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return False, "Invalid PNG file header."
+    if expected_fmt == "WEBP" and not (
+        len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+    ):
+        return False, "Invalid WEBP file header."
+
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(raw)) as img:
+            img.verify()
+            if img.format != expected_fmt:
+                return False, f"Image format {img.format} does not match extension {ext}."
+    except ImportError:
+        pass
+    except Exception:
+        return False, "Uploaded file failed image verification."
+
+    return True, ""
+
+
+def _sanitize_bg_filename(raw_name: str, ext: str, orientation: str) -> str:
+    base_name = Path(raw_name or "wallpaper").name
+    stem = Path(base_name).stem.lower()
+    cleaned_stem = re.sub(r"[^a-z0-9_-]+", "-", stem).strip("-_") or "wallpaper"
+    cleaned_stem = cleaned_stem[:64]
+    if orientation == "landscape" and not cleaned_stem.endswith("-landscape"):
+        cleaned_stem = f"{cleaned_stem}-landscape"
+    elif orientation == "portrait" and not cleaned_stem.endswith("-portrait"):
+        cleaned_stem = f"{cleaned_stem}-portrait"
+    return f"{cleaned_stem}{ext.lower()}"
+
+
+async def api_backgrounds(request: Request) -> JSONResponse:
+    """Returns built-in and repo-discovered wallpaper presets (public read)."""
+    backgrounds = [*BUILTIN_BACKGROUNDS, *_list_repo_backgrounds()]
+    return JSONResponse({"backgrounds": backgrounds})
+
+
+@_require_write_auth
+async def api_upload_background(request: Request) -> JSONResponse:
+    """Uploads a validated wallpaper image into src/dashboard/static/backgrounds/."""
+    content_type = (request.headers.get("content-type") or "").lower()
+    raw_bytes = b""
+    raw_filename = "wallpaper.png"
+    orientation = "auto"
+
+    try:
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            upload = form.get("file")
+            if upload is None or not hasattr(upload, "read"):
+                return JSONResponse(
+                    {"success": False, "error": "Multipart form must include a 'file' field."},
+                    status_code=400,
+                )
+            raw_bytes = await upload.read()
+            raw_filename = str(getattr(upload, "filename", "") or form.get("name") or "wallpaper.png")
+            orientation = str(form.get("orientation") or "auto").strip().lower()
+            if not Path(raw_filename).suffix and getattr(upload, "content_type", ""):
+                ext_guess = _MIME_TO_BG_EXT.get(str(upload.content_type).lower(), "")
+                if ext_guess:
+                    raw_filename = f"{Path(raw_filename).stem}{ext_guess}"
+        else:
+            data = await request.json()
+            if not isinstance(data, dict):
+                return JSONResponse(
+                    {"success": False, "error": "JSON object payload is required."},
+                    status_code=400,
+                )
+            raw_filename = str(data.get("name") or data.get("filename") or "wallpaper.png")
+            orientation = str(data.get("orientation") or "auto").strip().lower()
+            data_url = str(data.get("data_url") or data.get("data") or "")
+            if not data_url:
+                return JSONResponse(
+                    {"success": False, "error": "data_url is required."},
+                    status_code=400,
+                )
+            b64_payload = data_url
+            if data_url.startswith("data:"):
+                header, _, b64_payload = data_url.partition(",")
+                mime_part = header[5:].split(";", 1)[0].strip().lower()
+                if not Path(raw_filename).suffix:
+                    ext_guess = _MIME_TO_BG_EXT.get(mime_part, "")
+                    if ext_guess:
+                        raw_filename = f"{Path(raw_filename).stem}{ext_guess}"
+            try:
+                raw_bytes = base64.b64decode(b64_payload, validate=True)
+            except Exception:
+                return JSONResponse(
+                    {"success": False, "error": "Invalid base64 image payload."},
+                    status_code=400,
+                )
+    except Exception:
+        return JSONResponse(
+            {"success": False, "error": "Unable to parse image upload payload."},
+            status_code=400,
+        )
+
+    if orientation not in {"auto", "landscape", "portrait"}:
+        orientation = "auto"
+
+    ext = Path(raw_filename).suffix.lower()
+    if ext not in _ALLOWED_BG_EXTS:
+        return JSONResponse(
+            {"success": False, "error": "Unsupported image type. Use .jpg, .jpeg, .png, or .webp."},
+            status_code=400,
+        )
+
+    valid, reason = _validate_uploaded_image(raw_bytes, ext)
+    if not valid:
+        return JSONResponse({"success": False, "error": reason}, status_code=400)
+
+    BACKGROUNDS_DIR.mkdir(parents=True, exist_ok=True)
+    safe_name = _sanitize_bg_filename(raw_filename, ext, orientation)
+    dest = BACKGROUNDS_DIR / safe_name
+    counter = 1
+    while dest.exists():
+        stem_part = Path(safe_name).stem
+        dest = BACKGROUNDS_DIR / f"{stem_part}-{counter}{ext}"
+        counter += 1
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=str(BACKGROUNDS_DIR), delete=False) as tf:
+            tf.write(raw_bytes)
+            tmp_path = tf.name
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, dest)
+        tmp_path = None
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_path)
+
+    url = f"/static/backgrounds/{dest.name}"
+    return JSONResponse(
+        {
+            "success": True,
+            "background": {
+                "id": f"repo-{dest.name}",
+                "name": _humanize_bg_label(dest.stem),
+                "url": url,
+                "landscape_url": url,
+                "portrait_url": url,
+                "orientation": orientation,
+                "builtin": False,
+            },
+        },
+        status_code=201,
+    )
+
+
 routes = [
     Route("/", dashboard_view, methods=["GET"]),
+    Route("/llms.txt", llms_txt_view, methods=["GET"]),
+    Route("/llms-full.txt", llms_full_txt_view, methods=["GET"]),
+    Route("/robots.txt", robots_txt_view, methods=["GET"]),
+    Route("/sitemap.xml", sitemap_xml_view, methods=["GET"]),
     Route("/login", login_view, methods=["GET"]),
     Route("/api/login", api_login, methods=["POST"]),
     Route("/sw.js", service_worker, methods=["GET"]),
@@ -1724,6 +2208,8 @@ routes = [
     Route("/api/applications/queue", api_queue_application, methods=["POST"]),
     Route("/api/applications/update-status", api_update_application_status, methods=["POST"]),
     Route("/api/jobs", api_jobs, methods=["GET"]),
+    Route("/api/backgrounds", api_backgrounds, methods=["GET"]),
+    Route("/api/backgrounds/upload", api_upload_background, methods=["POST"]),
     Route("/api/market-chat", market_chat_view, methods=["POST"]),
     Route("/api/market-chat/stream", market_chat_stream_view, methods=["POST"]),
     Route("/api/portfolio-chat", portfolio_chat_view, methods=["POST"]),
