@@ -11,13 +11,15 @@ scrape through the residential proxy.
 No live network, no live DB: HTTP is mocked, the DB is a FakeCursor.
 """
 import json
-import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import requests
+from curl_cffi import requests as cffi_requests
+from curl_cffi.requests.exceptions import RequestException as CffiRequestException
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -397,12 +399,13 @@ def test_workday_429_gives_up(monkeypatch):
     assert adapter.session.post.call_count == 6  # initial + 5 retries
 
 
-# --- curl transport (Intel: Workday fingerprints Python requests) ---------
-# Intel's Workday (wd1) returns 429 to every Python requests call while
-# curl succeeds with the identical URL, headers and payload (verified
-# 2026-12-07 by same-minute curl-200 / requests-429). use_curl routes a
-# company through the curl binary instead. No live network: subprocess
-# is mocked; the live proof is the Intel-only run after merge.
+# --- curl transport (Intel: Workday fingerprints the HTTP client) ---------
+# Intel's Workday (wd1) returns 429 to Python requests AND to the
+# container's curl binary (8.14.1/OpenSSL 3.5.9), while curl_cffi with
+# Chrome impersonation returns 200 with the identical URL, headers and
+# payload (verified 2026-12-07). use_curl routes a company through a
+# curl_cffi Session instead of requests. No live network: the session is
+# mocked; the live proof is the Intel-only run after merge.
 
 
 def _curl_company():
@@ -414,13 +417,6 @@ def _curl_company():
             "site": "External",
             "use_curl": True,
         },
-    )
-
-
-def _curl_proc(status, payload=None, body=None):
-    text = body if body is not None else json.dumps(payload or {})
-    return subprocess.CompletedProcess(
-        args=[], returncode=0, stdout=text + f"\n{status}", stderr=""
     )
 
 
@@ -443,77 +439,80 @@ def test_config_intel_uses_curl():
     )
 
 
-def test_curl_post_success(monkeypatch):
+def test_curl_session_is_cffi():
+    # use_curl swaps the session to curl_cffi (Chrome impersonation);
+    # every other company keeps a plain requests Session.
+    assert isinstance(WorkdayAdapter(_company()).session, requests.Session)
+    assert isinstance(
+        WorkdayAdapter(_curl_company()).session, cffi_requests.Session
+    )
+
+
+def test_cffi_post_success(monkeypatch):
     monkeypatch.setattr(
         "src.ingestion.career_sites.base.time.sleep", lambda s: None
     )
-    calls = []
-
-    def fake_run(cmd, capture_output, text, timeout):
-        calls.append(cmd)
-        return _curl_proc(
-            200, {"total": 1, "jobPostings": INTEL_PAGE_2["jobPostings"]}
-        )
-
-    monkeypatch.setattr(
-        "src.ingestion.career_sites.base.subprocess.run", fake_run
-    )
     adapter = WorkdayAdapter(_curl_company())
+    adapter.session = MagicMock()
+    adapter.session.post.return_value = _resp(
+        200, {"total": 1, "jobPostings": INTEL_PAGE_2["jobPostings"]}
+    )
     data = adapter._post_json(
         adapter.jobs_url,
         {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": "Data Engineer"},
     )
     assert data["total"] == 1
-    assert len(calls) == 1
-    cmd = calls[0]
-    assert cmd[0] == "curl"
-    assert "-X" in cmd and "POST" in cmd
-    assert adapter.jobs_url in cmd
-    assert any(
-        a.startswith("User-Agent: de-job-intelligence career-site-scraper")
-        for a in cmd
-    )
-    payload_arg = cmd[cmd.index("-d") + 1]
-    assert json.loads(payload_arg)["searchText"] == "Data Engineer"
+    call = adapter.session.post.call_args
+    assert call.args[0].endswith("/wday/cxs/intel/External/jobs")
+    assert call.kwargs["json"]["searchText"] == "Data Engineer"
+    assert call.kwargs["timeout"] == 30
 
 
-def test_curl_429_then_success(monkeypatch):
+def test_cffi_429_then_success(monkeypatch):
     monkeypatch.setattr(
         "src.ingestion.career_sites.base.time.sleep", lambda s: None
     )
-    responses = [
-        _curl_proc(429, body=""),
-        _curl_proc(429, body=""),
-        _curl_proc(200, {"total": 1, "jobPostings": INTEL_PAGE_2["jobPostings"]}),
-    ]
-
-    def fake_run(cmd, capture_output, text, timeout):
-        return responses.pop(0)
-
-    monkeypatch.setattr(
-        "src.ingestion.career_sites.base.subprocess.run", fake_run
-    )
     adapter = WorkdayAdapter(_curl_company())
+    adapter.session = MagicMock()
+    adapter.session.post.side_effect = [
+        _resp(429, headers={}),
+        _resp(429, headers={"Retry-After": "7"}),
+        _resp(200, {"total": 1, "jobPostings": INTEL_PAGE_2["jobPostings"]}),
+    ]
     raw = adapter.fetch("Data Engineer", limit=20)
     assert len(raw) == 1
     assert raw[0]["bulletFields"][0] == "JR0286800"
+    assert adapter.session.post.call_count == 3
 
 
-def test_curl_fetch_paginates(monkeypatch):
+def test_cffi_error_translates_to_requests(monkeypatch):
+    # A curl_cffi transport error must become a requests ConnectionError
+    # so _call_json retries it instead of failing the company run.
     monkeypatch.setattr(
         "src.ingestion.career_sites.base.time.sleep", lambda s: None
     )
-    responses = [_curl_proc(200, INTEL_PAGE_1), _curl_proc(200, INTEL_PAGE_2)]
-    calls = []
+    adapter = WorkdayAdapter(_curl_company())
+    adapter.session = MagicMock()
+    adapter.session.post.side_effect = [
+        CffiRequestException("DNS error"),
+        CffiRequestException("DNS error"),
+        _resp(200, {"total": 1, "jobPostings": INTEL_PAGE_2["jobPostings"]}),
+    ]
+    raw = adapter.fetch("Data Engineer", limit=20)
+    assert len(raw) == 1
+    assert adapter.session.post.call_count == 3
 
-    def fake_run(cmd, capture_output, text, timeout):
-        calls.append(cmd)
-        return responses.pop(0)
 
+def test_cffi_fetch_paginates(monkeypatch):
     monkeypatch.setattr(
-        "src.ingestion.career_sites.base.subprocess.run", fake_run
+        "src.ingestion.career_sites.base.time.sleep", lambda s: None
     )
     adapter = WorkdayAdapter(_curl_company())
+    adapter.session = MagicMock()
+    adapter.session.post.side_effect = [
+        _resp(200, INTEL_PAGE_1),
+        _resp(200, INTEL_PAGE_2),
+    ]
     raw = adapter.fetch("Data Engineer", limit=20)
     assert len(raw) == 3
     assert [r["bulletFields"][0] for r in raw] == [
@@ -521,8 +520,9 @@ def test_curl_fetch_paginates(monkeypatch):
         "JR0284841",
         "JR0286800",
     ]
-    # Page 2's payload carries offset 2 (pagination still advances).
-    assert json.loads(calls[1][calls[1].index("-d") + 1])["offset"] == 2
+    calls = adapter.session.post.call_args_list
+    assert calls[0].kwargs["json"]["offset"] == 0
+    assert calls[1].kwargs["json"]["offset"] == 2
 
 
 # --- runner -----------------------------------------------------------------
