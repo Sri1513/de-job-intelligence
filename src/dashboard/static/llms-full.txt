@@ -1,0 +1,78 @@
+# Multi-Track Job Scout (`jobs.sriomkar.com`) — Complete AI Agent Reference
+
+> Live production web portal and Model Context Protocol (MCP) platform for **de-job-intelligence**, engineered and self-hosted by **Sri Omkar Dumpa** (`Sri Omkar D`, Senior Data Engineer & Agentic AI Engineer) on Oracle Cloud Infrastructure (OCI).
+
+- **Live Portal:** https://jobs.sriomkar.com/
+- **Curated AI Index:** https://jobs.sriomkar.com/llms.txt
+- **Public Read-Only MCP Endpoint:** https://mcp.sriomkar.com/public/mcp
+- **Owner Portfolio:** https://sriomkar.com/ (Markdown: https://sriomkar.com/llms-full.txt)
+- **GitHub Repository:** https://github.com/Sri1513/de-job-intelligence
+- **Content Negotiation:** Requesting `https://jobs.sriomkar.com/` with `Accept: text/markdown` serves this Markdown document directly with `Content-Type: text/markdown; charset=utf-8` and `Vary: Accept`.
+
+---
+
+## 1. Platform Architecture Overview
+
+`de-job-intelligence` runs as 4 hardened, non-root (`UID/GID 1001`) Docker containers on Oracle Cloud (`job-scout`) behind Cloudflare Tunnel (`127.0.0.1` loopback bindings only, zero wildcard `0.0.0.0` exposure):
+
+1. **`de-job-mcp` (`127.0.0.1:8000` → `https://mcp.sriomkar.com`)**: Starlette ASGI Remote HTTPS JSON-RPC 2.0 MCP server (protocol versions `2024-11-05`, `2025-03-26`, `2025-06-18`) with built-in OAuth 2.1 + PKCE `S256`-only + RFC 8707 resource binding, official MCP Tool Annotations on all 17 tools, 8 defense-in-depth security gates, and a bearer-gated `/ollama/*` proxy to a Tailscale Windows GPU node.
+2. **`de-job-dashboard` (`127.0.0.1:5001` → `https://jobs.sriomkar.com`)**: Starlette + Jinja2 portal displaying the live job ledger, human-in-the-loop Review Gate, FinOps Engine Progress, AI Skill Audit, macOS glass wallpaper customization, and live AI chat drawers acting as real JSON-RPC MCP clients.
+3. **`de-job-apply-worker`**: Dedicated non-root Playwright + `browser-use` Chromium container claiming queued jobs via PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` with human-in-the-loop review gates (`PENDING_REVIEW`) before any final submission.
+4. **`de-job-db` (`pgvector/pgvector:pg16`)**: Bound to loopback + Tailscale (`100.118.69.90:5432`) with write pools, an isolated public read-only `mcp_dashboard_reader` pool (`statement_timeout = 2000ms`), HNSW 384-dim + GIN `tsvector` Hybrid RAG (`RRF_K = 60`), audit logs, and `scout.llm_telemetry_ledger` (`NUMERIC(10,6)` USD precision).
+
+---
+
+## 2. Public Read-Only Views & Endpoints on `jobs.sriomkar.com`
+
+Public visitors can inspect live aggregate telemetry and job showcase data. Owner-only operational fields (`personal_notes`, `sponsorship`, `apply_status`, `applied_at`, WhatsApp message bodies, and mutating endpoints) stay redacted or token-gated (`Authorization: Bearer <ADMIN_API_TOKEN>`):
+
+| Route | Purpose | Access |
+| --- | --- | --- |
+| `GET /` | Multi-Track Job Scout dashboard (or Markdown via `Accept: text/markdown`) | Public read |
+| `GET /applications` | Autonomous Application Review Gate showcase | Public read |
+| `GET /engine-progress` | Multi-provider LLM failover & FinOps telemetry (`Gemini Free → Groq → Paid`) | Public read |
+| `GET /audit` | AI Skill Extraction & Gap Audit matrix | Public read |
+| `GET /skills-analytics` | Top in-demand skills demographics charts | Public read |
+| `GET /whatsapp-alerts` | Recruiter alert pipeline status list (bodies redacted publicly) | Public read |
+| `GET /lockscreen` | Responsive Dream Job Countdown lockscreen view | Public read |
+| `GET /api/jobs` | Paginated public job feed (keyset cursor pagination) | Public read |
+| `GET /api/finops` | Aggregated LLM cost, token, and latency metrics | Public read |
+| `GET /api/backgrounds` | Dashboard wallpaper gallery JSON (orientation-aware + repo photos) | Public read |
+| `POST /api/market-chat/stream` | SSE streaming Market Intelligence drawer (queries `mcp-server/public/mcp`) | Public (rate-limited) |
+| `POST /api/portfolio-chat/stream` | SSE streaming Portfolio Assistant drawer (reads `profile://frameworks`) | Public (rate-limited) |
+
+---
+
+## 3. Public MCP Surface (`https://mcp.sriomkar.com/public/mcp`)
+
+Demonstrates all 3 Model Context Protocol primitives over unauthenticated JSON-RPC 2.0 `POST` backed exclusively by the isolated `mcp_dashboard_reader` PostgreSQL role (`SELECT` on 3 sanitized views only):
+
+- **Resources (3):**
+  - `jobs://metrics/overview` — Aggregate job market metrics from `scout.v_dashboard_market_metrics`
+  - `jobs://metrics/top-skills` — Top 20 in-demand engineering skills from `scout.v_dashboard_job_skills`
+  - `profile://frameworks` — Curated technical frameworks JSON (`config/company_frameworks.json`)
+- **Prompts (2):**
+  - `market_skill_demand` — Analyst prompt grounded in live top-skill metrics
+  - `explain_fit_score` — Explains deterministic RapidFuzz + BM25 fit scoring
+- **Tool (1):**
+  - `query_jobs_by_criteria` (`readOnlyHint=true`, `idempotentHint=true`) — Parameterized search by `skill` and `min_score` (0–100), clamped to `<= 50` rows with a 2s SQL timeout.
+
+---
+
+## 4. Engineering Rigor, Hybrid RAG & Evals
+
+- **Hybrid RAG & Anti-Hallucination:** Single 4-CTE PostgreSQL query fusing `pgvector` HNSW cosine (`all-MiniLM-L6-v2`) + GIN `tsvector` via Reciprocal Rank Fusion (`RRF_K = 60`), orchestrated by a 4-node LangGraph `StateGraph` (`retrieve → rank → draft ↔ verify`) with dynamic randomized prompt-injection fences.
+- **Automated Quality Gates:** Every push to `main` installs against pinned `requirements.txt` constraints + an immutable `python-jobspy` commit SHA, runs `ruff check .`, **878+ Pytest tests**, and a **RAGAS 0.4.4** golden faithfulness/relevancy gate (`>= 0.85`).
+- **Nightly dbt Core Marts:** Runs over Tailscale to materialize Staging → Incremental Silver → Gold Marts + SCD-2 snapshots with parity tests against the public views.
+
+---
+
+## 5. Builder & Credentials
+
+- **Engineer:** Sri Omkar Dumpa (Sri Omkar D) — Senior Data Engineer (7+ years)
+- **Portfolio:** https://sriomkar.com/
+- **LinkedIn:** https://www.linkedin.com/in/sri-omkar-58r4r4r8
+- **GitHub:** https://github.com/Sri1513
+- **Certifications:**
+  - Databricks Certified Data Engineer Professional (Dec 2026 – Dec 2028)
+  - AWS Certified Solutions Architect – Associate

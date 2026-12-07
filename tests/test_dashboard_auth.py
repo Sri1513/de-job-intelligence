@@ -18,6 +18,7 @@ WRITE_ENDPOINTS = [
     ("/api/jobs/update-status", {"job_id": "job-1", "status": "applied"}),
     ("/api/jobs/update-notes", {"job_id": "job-1", "notes": "hi"}),
     ("/api/whatsapp-alerts/update-status", {"outreach_id": "wa-1", "status": "sent"}),
+    ("/api/backgrounds/upload", {"filename": "test.png", "data_url": "data:image/png;base64,iVBORw0KGgo="}),
 ]
 
 
