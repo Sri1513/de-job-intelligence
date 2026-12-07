@@ -71,10 +71,11 @@ companies:
       # match (805 hits for "Data Engineer", mostly unrelated engineering roles),
       # so the runner keeps only data-role titles.
       # use_curl: Intel's Workday (wd1) fingerprints the HTTP client —
-      # Python requests gets 429 on every attempt while curl succeeds
-      # with the identical URL, headers and payload (verified 2026-12-07
-      # by same-minute curl-200 / requests-429). Routes this tenant
-      # through the curl binary instead of requests.
+      # Python requests AND the container's curl binary (8.14.1/OpenSSL
+      # 3.5.9) both get 429 on every attempt, while curl_cffi with Chrome
+      # impersonation returns 200 with the identical URL, headers and
+      # payload (verified 2026-12-07). Routes this tenant through
+      # curl_cffi instead of requests.
       tenant: "intel"
       host: "wd1"
       site: "External"
