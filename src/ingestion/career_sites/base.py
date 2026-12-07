@@ -8,12 +8,15 @@ adapter file + one line in the registry (src/ingestion/career_sites/__init__.py)
 Adapters fetch PUBLIC listings only — no login, no API key, no credentials.
 If an ATS needs auth, do not write an adapter for it; report it instead.
 """
+import json
 import logging
 import re
+import subprocess
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlencode
 
 import requests
 
@@ -31,6 +34,26 @@ _MAX_429_RETRIES = 5
 # Total HTTP attempts per call (initial + retries) for both 429 backoff
 # and transient network errors.
 _MAX_ATTEMPTS = _MAX_429_RETRIES + 1
+
+
+class _CurlResponse:
+    """Minimal response-like object for the curl transport, matching the
+    interface _call_json uses from requests responses (status_code,
+    headers.get, raise_for_status, json). json() raises ValueError
+    (JSONDecodeError) on a non-JSON body, exactly as requests does, so
+    _call_json retries it the same way."""
+
+    def __init__(self, status_code: int, headers: dict, text: str) -> None:
+        self.status_code = status_code
+        self.headers = headers
+        self.text = text
+
+    def json(self) -> Any:
+        return json.loads(self.text)
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise requests.exceptions.HTTPError(f"HTTP {self.status_code}")
 
 
 @dataclass
@@ -74,6 +97,13 @@ class CareerSiteAdapter(ABC):
         self.session.headers.update(
             {"User-Agent": USER_AGENT, "Accept": "application/json"}
         )
+        # use_curl: route this company's HTTP through the curl binary
+        # instead of requests. Intel's Workday (wd1) fingerprints the
+        # HTTP client — Python requests gets 429 on every attempt while
+        # curl succeeds with the identical URL, headers and payload
+        # (verified 2026-12-07). Opt-in per company via params; the
+        # default stays requests for every other tenant.
+        self.use_curl = bool(company.params.get("use_curl", False))
 
     @abstractmethod
     def fetch(self, search_text: str, limit: int) -> list[dict]:
@@ -123,6 +153,59 @@ class CareerSiteAdapter(ABC):
         return ""
 
     # -- polite HTTP ---------------------------------------------------
+    def _curl_request(
+        self, method: str, url: str, payload: dict | None = None, params: dict | None = None
+    ) -> _CurlResponse:
+        """One HTTP request via the curl binary; returns a _CurlResponse.
+
+        Same URL, headers and payload as the requests path — only the
+        client differs. curl honors the HTTP(S)_PROXY env vars (set by
+        maybe_scraper_proxy) exactly as requests does, so the residential
+        proxy still applies. A curl-level failure (DNS, connect, TLS,
+        timeout, binary missing) raises ConnectionError so _call_json
+        retries it like a transient requests error; an HTTP status is
+        returned as-is for _call_json to handle (429 backoff, errors).
+        """
+        cmd = [
+            "curl",
+            "-s",
+            "-S",
+            "--max-time",
+            "30",
+            "-w",
+            "\n%{http_code}",
+            "-X",
+            method,
+            "-H",
+            f"User-Agent: {USER_AGENT}",
+            "-H",
+            "Accept: application/json",
+        ]
+        if payload is not None:
+            cmd += [
+                "-H",
+                "Content-Type: application/json",
+                "-d",
+                json.dumps(payload),
+            ]
+        if params:
+            url = url + ("&" if "?" in url else "?") + urlencode(params)
+        cmd.append(url)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=35)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise requests.exceptions.ConnectionError(str(exc)) from exc
+        out = proc.stdout or ""
+        body, _, code = out.rpartition("\n")
+        try:
+            status = int(code.strip())
+        except ValueError:
+            raise requests.exceptions.ConnectionError(
+                f"curl to {url} failed (exit {proc.returncode}): "
+                f"{(proc.stderr or '').strip()[:200]}"
+            ) from None
+        return _CurlResponse(status, {}, body)
+
     def _call_json(self, url: str, make_request) -> dict:
         """Run make_request() (returns a requests.Response) with rate
         limiting, 429 backoff, and transient-error retry; return the
@@ -205,12 +288,20 @@ class CareerSiteAdapter(ABC):
 
     def _post_json(self, url: str, payload: dict) -> dict:
         """POST JSON with rate limiting + 429 backoff + transient retry."""
+        if self.use_curl:
+            return self._call_json(
+                url, lambda: self._curl_request("POST", url, payload=payload)
+            )
         return self._call_json(
             url, lambda: self.session.post(url, json=payload, timeout=30)
         )
 
     def _get_json(self, url: str, params: dict | None = None) -> dict:
         """GET JSON with the same rate limiting + 429 backoff as _post_json."""
+        if self.use_curl:
+            return self._call_json(
+                url, lambda: self._curl_request("GET", url, params=params)
+            )
         return self._call_json(
             url, lambda: self.session.get(url, params=params, timeout=30)
         )
