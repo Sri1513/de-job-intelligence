@@ -1233,6 +1233,30 @@ def test_config_starbucks_enabled_live():
     assert isinstance(get_adapter(company), EightfoldAdapter)
 
 
+def test_config_nea_enabled_live():
+    # The real repo config: NEA must be enabled on the Workday adapter
+    # with the verified tenant/host/site (2026-12-12, fetched live from
+    # de-lab with plain requests — no use_curl, unlike Intel's wd1).
+    config_path = (
+        Path(__file__).resolve().parents[1] / "config" / "career_sites.yaml"
+    )
+    config = load_career_sites_config(config_path)
+    nea = [c for c in config.companies if c.slug == "nea"]
+    assert len(nea) == 1
+    company = nea[0]
+    assert company.enabled is True
+    assert company.ats == "workday"
+    assert company.params["tenant"] == "nea"
+    assert company.params["host"] == "wd1"
+    assert company.params["site"] == "ExternalCareers"
+    assert not company.params.get("use_curl")
+    assert company.rate_limit_seconds == 10
+    # And the adapter must actually resolve for it.
+    adapter = get_adapter(company)
+    assert isinstance(adapter, WorkdayAdapter)
+    assert adapter.use_curl is False
+
+
 def test_main_scrapes_inside_scraper_proxy(monkeypatch):
     """main() routes every company's scrape through maybe_scraper_proxy.
 

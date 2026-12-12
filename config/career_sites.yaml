@@ -100,6 +100,31 @@ companies:
       (48,285 chars HTML) on the Seattle Sr DE. The old /api/apply/v2/jobs
       endpoint 403s on some tenants and is not used.
 
+  - name: "National Education Association"
+    slug: "nea"
+    ats: "workday"
+    enabled: true
+    search_text: "Data Engineer"
+    rate_limit_seconds: 10
+    params:
+      # Verified 2026-12-12 from de-lab (home IP) and from the sandbox:
+      # POST https://nea.wd1.myworkdayjobs.com/wday/cxs/nea/ExternalCareers/jobs
+      # with plain Python requests (the adapter default transport)
+      # returned 200 with parseable postings — unlike Intel's wd1
+      # tenant, NEA's does not fingerprint the HTTP client, so no
+      # use_curl needed. "Data Engineer" search returned total 1
+      # (Senior Information Security Analyst, req 2026-00013, dropped
+      # by the title filter). The board is small (~7-15 postings).
+      tenant: "nea"
+      host: "wd1"
+      site: "ExternalCareers"
+    comment: >-
+      LIVE (2026-12-12): watching for the upcoming NEA 2-year contract
+      engineering role Omkar was referred for on 2026-12-12 (not yet
+      posted; hiring manager still solidifying it). Same title filter
+      as every tenant, so only data-role titles stage — a purely
+      "Software Engineer"-titled posting would not be staged here.
+
   - name: "Herc Rentals"
     slug: "herc-rentals"
     ats: "unknown"
