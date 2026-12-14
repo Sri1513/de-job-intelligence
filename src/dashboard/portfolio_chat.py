@@ -75,6 +75,7 @@ from src.dashboard.portfolio_contact import (
     MAX_HISTORY_TURNS,
     detect_submission,
     handle_submission,
+    next_flow_reply,
 )
 
 logger = logging.getLogger("de-job-intelligence.portfolio-chat")
@@ -137,7 +138,8 @@ _DEFAULT_GUARDRAILS = {
             "ask them to share your name and the best way to reach "
             "you (required), plus your reason and a few times that "
             "work for you (optional) -- ask for all of it in one "
-            "message. When they share their name and contact info, "
+            "message. " "If the visitor already said yes to the appointment offer, do not list the contact methods again and do not repeat the offer; ask for their name and contact info instead. "
+            "When they share their name and contact info, "
             "confirm you have passed their details to Sri Omkar. "
             "Never claim you can book a specific time or that Sri "
             "Omkar will reply by a certain time."
@@ -175,6 +177,7 @@ _DEFAULT_GUARDRAILS = {
             "share your name and the best way to reach you "
             "(required), plus your reason and a few times that work "
             "for you (optional) -- ask for all of it in one message. "
+            "If the visitor already said yes to the appointment offer, do not list the contact methods again and do not repeat the offer; ask for their name and contact info instead. "
             "When they share their name and contact info, confirm "
             "you have passed their details to Sri Omkar. Never claim "
             "you can book a specific time or that Sri Omkar will "
@@ -566,6 +569,12 @@ def answer_question(message: str, client_ip: str, history=None) -> dict:
         return {"answer": "Ask a question about Sri Omkar's profile.", "trace": [], "llm_used": False}
     if detect_submission(history, message):
         return {"answer": handle_submission(message, history), "trace": [], "llm_used": False}
+    flow_reply = next_flow_reply(history, message)
+    if flow_reply:
+        # Appointment/notify state machine: a 'yes' to the offer asks
+        # for details deterministically instead of looping through
+        # the model.
+        return {"answer": flow_reply, "trace": [], "llm_used": False}
     if _is_off_topic(message):
         return {
             "answer": REFUSAL_TEXT,
@@ -799,6 +808,12 @@ def stream_answer(message: str, history=None):
     if detect_submission(history, message):
         reply = handle_submission(message, history)
         for word in reply.split(" "):
+            yield _sse({"type": "token", "text": word + " "})
+        yield _sse({"type": "done", "llm_used": False})
+        return
+    flow_reply = next_flow_reply(history, message)
+    if flow_reply:
+        for word in flow_reply.split(" "):
             yield _sse({"type": "token", "text": word + " "})
         yield _sse({"type": "done", "llm_used": False})
         return

@@ -162,8 +162,12 @@ def test_resources_read_overview(public_client):
     import json as _json
 
     data = _json.loads(contents[0]["text"])
-    assert data[0]["job_category"] == "data_engineering"
-    assert data[0]["total_jobs_tracked"] == 1748
+    # Wrapped + labeled so no consumer mistakes categories for jobs;
+    # timestamps are date-only, never raw microseconds.
+    assert "categories" in data and "NOT individual" in data["note"]
+    assert data["categories"][0]["job_category"] == "data_engineering"
+    assert data["categories"][0]["total_jobs_tracked"] == 1748
+    assert data["categories"][0]["last_ingested_at"] == "2026-11-01"
 
 
 def test_resources_read_top_skills(public_client):
@@ -234,8 +238,10 @@ def test_tools_call_passes_bound_params_and_clamps(public_client):
     ).json()["result"]
     import json as _json
 
-    rows = _json.loads(result["content"][0]["text"])
-    assert rows[0]["job_id"] == "li-1"
+    payload = _json.loads(result["content"][0]["text"])
+    assert payload["count"] == 1 and payload["sort"] == "fit"
+    assert payload["jobs"][0]["job_id"] == "li-1"
+    assert payload["jobs"][0]["saved_at"] == "2026-11-01"
     # Skill cleaned (trimmed + lowered), limit clamped to 50, all bound.
     sql, params = next(
         (s, p) for s, p in pool.calls if "v_dashboard_job_analytics" in s
@@ -287,3 +293,67 @@ def test_module_never_touches_write_pool():
     without_reader = source.replace("get_reader_pool", "")
     assert "get_pool(" not in without_reader
     assert "get_db_connection" not in source
+
+
+def test_tools_call_sort_recent_orders_newest_first(public_client):
+    client, pool = public_client
+    result = rpc(
+        client,
+        "tools/call",
+        {
+            "name": "query_jobs_by_criteria",
+            "arguments": {"limit": 10, "sort": "recent"},
+        },
+    ).json()["result"]
+    import json as _json
+
+    payload = _json.loads(result["content"][0]["text"])
+    assert payload["sort"] == "recent"
+    sql, _params = next(
+        (s, p) for s, p in pool.calls if "v_dashboard_job_analytics" in s
+    )
+    assert "ORDER BY a.saved_at DESC" in sql
+
+
+def test_tools_call_rejects_unknown_sort(public_client):
+    client, _ = public_client
+    error = rpc(
+        client,
+        "tools/call",
+        {
+            "name": "query_jobs_by_criteria",
+            "arguments": {"sort": "saved_at; DROP TABLE jobs"},
+        },
+    ).json()["error"]
+    assert error["code"] == -32602
+
+
+def test_tools_call_empty_skill_returns_recovery_hint(public_client, monkeypatch):
+    """A category name passed as skill matches nothing; the result
+    must teach the caller how to retry instead of a bare empty list
+    a chat model narrates as 'no jobs exist'."""
+    client, _ = public_client
+    monkeypatch.setattr(dashboard_mcp, "_query_jobs", lambda *a, **k: [])
+    result = rpc(
+        client,
+        "tools/call",
+        {
+            "name": "query_jobs_by_criteria",
+            "arguments": {"skill": "Data Engineering", "limit": 10},
+        },
+    ).json()["result"]
+    import json as _json
+
+    payload = _json.loads(result["content"][0]["text"])
+    assert payload["jobs"] == [] and payload["count"] == 0
+    assert "not skills" in payload["hint"]
+    assert "python" in payload["hint"]  # real skill tags named
+    assert "Retry without the skill filter" in payload["hint"]
+
+
+def test_tools_list_advertises_sort_and_skill_guidance(public_client):
+    client, _ = public_client
+    result = rpc(client, "tools/list").json()["result"]
+    props = result["tools"][0]["inputSchema"]["properties"]
+    assert props["sort"]["enum"] == ["fit", "recent"]
+    assert "NOT skills" in props["skill"]["description"]

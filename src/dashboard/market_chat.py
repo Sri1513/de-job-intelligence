@@ -95,16 +95,27 @@ _STATIC_SURFACE = {
         {
             "name": "query_jobs_by_criteria",
             "description": (
-                "Read-only search over sanitized public postings. Filter by "
-                "skill and/or minimum fit score. Returns public fields only: "
-                "no status, sponsorship, notes, metadata, or application state."
+                "Read-only search over sanitized public postings. Use "
+                "this for any request to list, show, or find jobs "
+                "(recent jobs, top jobs, jobs for a skill). Filter by "
+                "skill and/or minimum fit score; sort 'recent' for "
+                "newest first, 'fit' (default) for highest fit score "
+                "first. Returns public fields only: no status, "
+                "sponsorship, notes, metadata, or application state."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "skill": {
                         "type": "string",
-                        "description": "Skill to match, e.g. Databricks. Case-insensitive.",
+                        "description": (
+                            "Tool skill tag exactly as stored, e.g. "
+                            "Databricks, Apache Spark, dbt, Kafka. "
+                            "Case-insensitive. Job categories such as "
+                            "'Data Engineering' or 'DevOps' are NOT "
+                            "skills and match nothing -- omit skill for "
+                            "general or recent jobs."
+                        ),
                     },
                     "min_score": {
                         "type": "number",
@@ -115,6 +126,22 @@ _STATIC_SURFACE = {
                         "type": "integer",
                         "description": "Maximum rows, 1-50. Defaults to 20.",
                         "default": 20,
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "description": "Pagination offset, 0-10000. Defaults to 0.",
+                        "default": 0,
+                    },
+                    "sort": {
+                        "type": "string",
+                        "enum": ["fit", "recent"],
+                        "description": (
+                            "'recent' orders newest postings first; "
+                            "'fit' (default) orders highest fit score "
+                            "first. Use 'recent' whenever the user asks "
+                            "for recent or latest jobs."
+                        ),
+                        "default": "fit",
                     },
                 },
             },
@@ -160,10 +187,28 @@ _DEFAULT_GUARDRAILS = {
             "him; refer to him in the third person. If asked who you are, "
             "answer in the first person: 'I am the Job Market Analyst, an "
             "AI assistant that answers questions about the job market data "
-            "on Sri Omkar's data platform.' To answer how many jobs are "
-            "tracked, read jobs://metrics/overview. To answer which skills "
-            "are in demand, read jobs://metrics/top-skills. To find "
-            "matching jobs for a skill, call query_jobs_by_criteria."
+            "on Sri Omkar's data platform.' Routing rules: to answer how "
+            "many jobs are tracked or any category counts, read "
+            "jobs://metrics/overview -- it returns aggregate counts per "
+            "job category, never individual jobs; never present a "
+            "category as a job. To answer which skills are in demand, "
+            "read jobs://metrics/top-skills. To list, show, or find "
+            "actual jobs -- recent jobs, latest jobs, top jobs, jobs "
+            "for a skill -- call query_jobs_by_criteria: sort 'recent' "
+            "for recent or latest, sort 'fit' for top. The skill "
+            "argument is a tool skill tag such as Databricks, Apache "
+            "Spark, dbt, or Kafka; job categories such as 'Data "
+            "Engineering' or 'DevOps' are NOT skills -- omit skill "
+            "unless the user names a tool skill. If a call returns no "
+            "jobs, follow its hint and retry once with corrected "
+            "arguments before saying none exist. Format dates as "
+            "YYYY-MM-DD. Examples: 'what are the recent jobs?' -> "
+            "query_jobs_by_criteria {sort: 'recent', limit: 10}. 'top 5 "
+            "jobs' -> query_jobs_by_criteria {sort: 'fit', limit: 5}. "
+            "'recent Databricks jobs' -> query_jobs_by_criteria "
+            "{skill: 'Databricks', sort: 'recent', limit: 10}. 'how "
+            "many data engineering jobs are tracked?' -> read "
+            "jobs://metrics/overview and report that category's count."
         ),
     },
     "tools": {
@@ -457,9 +502,11 @@ def _gather_market_data(message):
         trace.append({"method": "resources/read", "request": req, "response": resp})
         contents = (resp.get("result") or {}).get("contents") or []
         if contents:
-            overview = _normalize_rows(
-                json.loads(contents[0].get("text") or "[]"), _OVERVIEW_COLUMNS
-            )
+            payload = json.loads(contents[0].get("text") or "[]")
+            # Overview payload is {note, categories: [...]}; accept the
+            # legacy bare list too so a mixed-version deploy still works.
+            rows = payload.get("categories") if isinstance(payload, dict) else payload
+            overview = _normalize_rows(rows, _OVERVIEW_COLUMNS)
     except Exception as exc:
         logger.warning("Market-chat overview fetch failed: %s", exc)
         trace.append({"method": "resources/read", "error": str(exc)[:200]})
@@ -488,9 +535,11 @@ def _gather_market_data(message):
             trace.append({"method": "tools/call", "request": req, "response": resp})
             content = (resp.get("result") or {}).get("content") or []
             if content:
-                job_rows = _normalize_rows(
-                    json.loads(content[0].get("text") or "[]"), _JOB_COLUMNS
-                )
+                payload = json.loads(content[0].get("text") or "[]")
+                # Tool payload is {jobs: [...], count, sort}; accept
+                # the legacy bare list too.
+                rows = payload.get("jobs") if isinstance(payload, dict) else payload
+                job_rows = _normalize_rows(rows, _JOB_COLUMNS)
         except Exception as exc:
             logger.warning("Market-chat tool call failed: %s", exc)
             trace.append({"method": "tools/call", "error": str(exc)[:200]})
