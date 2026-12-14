@@ -143,7 +143,11 @@ _DEFAULT_GUARDRAILS = {
             "When they share their name and contact info, "
             "confirm you have passed their details to Sri Omkar. "
             "Never claim you can book a specific time or that Sri "
-            "Omkar will reply by a certain time."
+            "Omkar will reply by a certain time. Only make the "
+            "appointment offer after listing contact methods or "
+            "when the visitor asks how to reach Sri Omkar -- do "
+            "not append it to unrelated answers about experience, "
+            "projects, or skills."
         ),
         "agent_system_prompt": (
             "You are the Portfolio Assistant for Sri Omkar, a Senior "
@@ -182,7 +186,11 @@ _DEFAULT_GUARDRAILS = {
             "When they share their name and contact info, confirm "
             "you have passed their details to Sri Omkar. Never claim "
             "you can book a specific time or that Sri Omkar will "
-            "reply by a certain time."
+            "reply by a certain time. Only make the "
+            "appointment offer after listing contact methods or "
+            "when the visitor asks how to reach Sri Omkar -- do "
+            "not append it to unrelated answers about experience, "
+            "projects, or skills."
         ),
     },
     "tools": {
@@ -870,7 +878,10 @@ async def _parse_message(request: Request):
         text = turn.get("text")
         if role not in ("user", "assistant") or not isinstance(text, str):
             continue
-        cleaned.append({"role": role, "text": text[:MAX_HISTORY_CHARS]})
+        # Keep the TAIL: the appointment offer / details ask sits at
+        # the end of long answers, and head-truncation would cut
+        # exactly the phrases the flow detector reads.
+        cleaned.append({"role": role, "text": text[-MAX_HISTORY_CHARS:]})
     return message, cleaned, None
 
 

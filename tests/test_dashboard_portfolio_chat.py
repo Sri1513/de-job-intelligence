@@ -521,7 +521,7 @@ def test_http_route_and_rate_limit():
 
 
 def test_guardrails_file_loads():
-    assert portfolio_chat._GUARDRAILS["version"] == 6
+    assert portfolio_chat._GUARDRAILS["version"] == 7
     assert portfolio_chat._GUARDRAILS["tools"]["max_tool_rounds"] == 4
     assert portfolio_chat._GUARDRAILS["tools"]["allowed_resources"] == ["profile://frameworks"]
     assert portfolio_chat._GUARDRAILS["tools"]["allowed_tools"] == []
