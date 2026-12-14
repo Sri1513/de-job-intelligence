@@ -356,3 +356,14 @@ def test_ensure_offer_appends_after_contact_listing():
     assert portfolio_contact.ensure_offer(asked) == asked
     plain = "Sri Omkar is a Senior Data Engineer."
     assert portfolio_contact.ensure_offer(plain) == plain
+
+
+def test_detect_submission_without_history_self_intro():
+    # The live drawer sent no history (2026-12-14): a self-intro
+    # carrying a phone number must still count as a submission.
+    assert portfolio_contact.detect_submission([], "I am sri phone : 9963976399")
+    assert portfolio_contact.detect_submission(
+        [], "My name is Priya, reach me at priya@example.com"
+    )
+    # Contact info with no intro/intent/ask is not a submission.
+    assert not portfolio_contact.detect_submission([], "his phone is 9515452146")

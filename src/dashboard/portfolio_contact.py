@@ -229,14 +229,24 @@ def has_appointment_intent(message: str, history=None) -> bool:
     return any(word in haystack for word in _APPOINTMENT_WORDS + _NOTIFY_WORDS)
 
 
+_SELF_INTRO_RE = re.compile(
+    r"\b(i am|i'm|my name is|this is|reach me|contact me)\b", re.IGNORECASE
+)
+
+
 def detect_submission(history, message: str) -> bool:
     """True when this message is a visitor handing over their details
     for an appointment or a notify: it carries contact info AND either
-    the drawer just asked for details or the conversation shows
-    appointment/notify intent."""
+    the drawer just asked for details, the conversation shows
+    appointment/notify intent, or the message itself is a
+    self-introduction carrying the contact channel ('I am Sri,
+    phone: ...') -- the last case covers clients that send no
+    history, where the ask is invisible to the backend."""
     if not has_contact_info(message):
         return False
-    return asked_for_details(history) or has_appointment_intent(message, history)
+    if asked_for_details(history) or has_appointment_intent(message, history):
+        return True
+    return bool(_SELF_INTRO_RE.search(message or ""))
 
 
 def classify_kind(message: str, history=None) -> str:
