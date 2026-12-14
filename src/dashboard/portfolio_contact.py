@@ -194,6 +194,33 @@ def next_flow_reply(history, message: str):
     return None
 
 
+OFFER_TEXT = (
+    "Would you like to make an appointment, or would you like me to "
+    "inform him that you are reaching out?"
+)
+_CONTACT_MARKERS = ("github.com/sri1513", "linkedin.com/in/sri-omkar", "sriomkar.com")
+
+
+def ensure_offer(text: str) -> str:
+    """Guarantee the appointment offer follows a contact listing.
+
+    The prompt asks the model to append the offer, but small-model
+    variance sometimes omits it, leaving the visitor's 'yes' with no
+    state to advance. When the answer lists contact methods and
+    carries neither the offer nor the details ask, append the offer
+    deterministically so next_flow_reply can take it from there."""
+    if not text:
+        return text
+    lowered = text.lower()
+    if any(phrase in lowered for phrase in OFFER_PHRASES):
+        return text
+    if ASK_DETAILS_PHRASE in lowered:
+        return text
+    if not any(marker in lowered for marker in _CONTACT_MARKERS):
+        return text
+    return text.rstrip() + "\n\n" + OFFER_TEXT
+
+
 def has_appointment_intent(message: str, history=None) -> bool:
     """True when the message (or the recent conversation) carries
     appointment/notify intent -- 'yes' to the drawer's offer, a request

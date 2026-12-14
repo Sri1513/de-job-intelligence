@@ -336,7 +336,7 @@ def test_agent_rejects_unknown_resource_and_tool():
 
 
 def test_guardrails_file_loads():
-    assert market_chat._GUARDRAILS["version"] == 2
+    assert market_chat._GUARDRAILS["version"] == 3
     assert market_chat._GUARDRAILS["tools"]["max_tool_rounds"] == 4
     assert market_chat.llm_profile()["model"] == "qwen2.5:3b"
     assert "key" not in json.dumps(market_chat.llm_profile()).lower()
@@ -506,3 +506,43 @@ def test_market_guardrails_defaults_match_file():
     assert market_chat.LLM_MAX_TOKENS == 400
     assert defaults["grounding"]["system_prompt"] == market_chat.SYSTEM_PROMPT
     assert defaults["grounding"]["agent_system_prompt"] == market_chat.AGENT_SYSTEM_PROMPT
+
+
+def test_listing_intent():
+    from src.dashboard.market_chat import _listing_intent
+
+    assert _listing_intent("what are the recent jobs ?") == ("recent", 10)
+    assert _listing_intent("list out top 10 jobs from the dashboard") == ("fit", 10)
+    assert _listing_intent("can you list out the top 5 jobs?") == ("fit", 5)
+    assert _listing_intent("show me the latest jobs") == ("recent", 10)
+    # Not job listings:
+    assert _listing_intent("which skills are most in demand?") is None
+    assert _listing_intent("how many data engineering jobs are tracked?") is None
+    assert _listing_intent("what are the top skills?") is None
+
+
+def test_template_answer_leads_with_listing():
+    from src.dashboard.market_chat import _template_answer
+
+    overview = [
+        {
+            "job_category": "data_engineering",
+            "total_jobs_tracked": 2247,
+            "average_fit_score": 50,
+            "high_match_jobs": 100,
+            "unique_hiring_companies": 300,
+        }
+    ]
+    jobs = [
+        {
+            "title": "Senior Data Engineer",
+            "company": "TrendAI",
+            "location": "Remote",
+            "fit_score": "80",
+            "saved_at": "2026-12-12",
+        }
+    ]
+    text = _template_answer("recent jobs?", overview, [], jobs, None, "recent")
+    assert text.startswith("Most recent postings:")
+    assert "Senior Data Engineer at TrendAI" in text
+    assert "saved 2026-12-12" in text

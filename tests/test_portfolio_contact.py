@@ -343,3 +343,16 @@ def test_flow_no_offer_no_interference():
         {"role": "assistant", "text": "Hello, ask me about Omkar."},
     ]
     assert portfolio_contact.next_flow_reply(history, "yes") is None
+
+
+def test_ensure_offer_appends_after_contact_listing():
+    text = "GitHub: https://github.com/sri1513\nPhone: +1 (951) 545-2146"
+    out = portfolio_contact.ensure_offer(text)
+    assert out.endswith(portfolio_contact.OFFER_TEXT)
+    # Idempotent, and silent when offer/ask already present or no
+    # contact listing exists.
+    assert portfolio_contact.ensure_offer(out) == out
+    asked = text + "\nPlease share your name and email."
+    assert portfolio_contact.ensure_offer(asked) == asked
+    plain = "Sri Omkar is a Senior Data Engineer."
+    assert portfolio_contact.ensure_offer(plain) == plain
