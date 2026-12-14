@@ -74,6 +74,7 @@ from src.dashboard.portfolio_contact import (
     MAX_HISTORY_CHARS,
     MAX_HISTORY_TURNS,
     detect_submission,
+    ensure_offer,
     handle_submission,
     next_flow_reply,
 )
@@ -594,8 +595,8 @@ def answer_question(message: str, client_ip: str, history=None) -> dict:
     if llm_text:
         # The drawer renders textContent, so strip any Markdown the
         # model emitted despite the plain-text prompt rule.
-        return {"answer": strip_markdown(llm_text), "trace": trace, "llm_used": True}
-    result = {"answer": template, "trace": trace, "llm_used": False}
+        return {"answer": ensure_offer(strip_markdown(llm_text)), "trace": trace, "llm_used": True}
+    result = {"answer": ensure_offer(template), "trace": trace, "llm_used": False}
     if llm_error:
         result["llm_error"] = llm_error
     return result
@@ -657,7 +658,7 @@ def _grounded_stream_events(message, history=None):
     if streamed_any:
         # Buffer-then-sanitize: a '**' marker can split across tokens,
         # so the complete model text is stripped once before emitting.
-        yield from _emit_text_tokens("".join(parts))
+        yield from _emit_text_tokens(ensure_offer("".join(parts)))
         yield _sse({"type": "trace", "trace": trace})
         done = {"type": "done", "llm_used": True}
         if not stream_clean:
@@ -786,7 +787,7 @@ def _agent_stream_events(message, history=None):
     if streamed_any:
         # Buffer-then-sanitize: a '**' marker can split across tokens,
         # so the complete model text is stripped once before emitting.
-        yield from _emit_text_tokens("".join(parts))
+        yield from _emit_text_tokens(ensure_offer("".join(parts)))
         yield _sse({"type": "trace", "trace": trace})
         done = {"type": "done", "llm_used": True}
         if not stream_clean:

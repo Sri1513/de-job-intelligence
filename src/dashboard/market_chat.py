@@ -175,6 +175,15 @@ _DEFAULT_GUARDRAILS = {
             "first person: 'I am the Job Market Analyst, an AI assistant "
             "that answers questions about the job market data on Sri "
             "Omkar's data platform.'"
+            " The MARKET DATA has three parts: overview_categories "
+            "(aggregate counts per job category -- categories are never "
+            "individual jobs; never present a category or a skill as a "
+            "job), top_skills (skill demand counts), and jobs (actual "
+            "postings, ordered as jobs_sorted_by says). When the user "
+            "asks to list recent, latest, or top jobs, answer from the "
+            "jobs list only, naming each posting's title, company, and "
+            "location. Refer to the postings as tracked by the "
+            "platform, never as the visitor's job alerts."
         ),
         "agent_system_prompt": (
             "You are the Job Market Analyst for Sri Omkar's data platform. "
@@ -208,7 +217,14 @@ _DEFAULT_GUARDRAILS = {
             "'recent Databricks jobs' -> query_jobs_by_criteria "
             "{skill: 'Databricks', sort: 'recent', limit: 10}. 'how "
             "many data engineering jobs are tracked?' -> read "
-            "jobs://metrics/overview and report that category's count."
+            "jobs://metrics/overview and report that category's count. "
+            "When the user asks for recent or latest jobs you MUST "
+            "pass sort 'recent' -- never answer a recent-jobs question "
+            "with fit-ordered results. When a call returns a hint, you "
+            "MUST retry with corrected arguments and answer from the "
+            "retry; never just repeat the hint to the user. Refer to "
+            "postings as tracked by the platform, never as the "
+            "visitor's job alerts."
         ),
     },
     "tools": {
@@ -386,8 +402,50 @@ def _find_skill(message: str, top_skills):
     return None
 
 
-def _template_answer(message, overview, top_skills, job_rows, skill):
+_LISTING_RECENT_RE = re.compile(r"\b(recent|latest|newest)\b")
+_LISTING_TOP_RE = re.compile(r"\b(top|best|highest)\b")
+_LISTING_VERB_RE = re.compile(r"\b(list|show|give|display)\b")
+_LISTING_COUNT_RE = re.compile(r"\b(\d{1,2})\b")
+
+
+def _listing_intent(message):
+    """Deterministic listing intent for the grounded path: returns
+    (sort, limit) when the visitor asks to list jobs, else None.
+
+    The grounded fallback pre-fetches data before the model sees the
+    question, so 'recent jobs' / 'top 10 jobs' must fetch actual
+    postings here -- otherwise the model only has category counts
+    and narrates categories as jobs. 'top skills' is not a job
+    listing and returns None."""
+    lowered = (message or "").lower()
+    if "job" not in lowered:
+        return None
+    if _LISTING_RECENT_RE.search(lowered):
+        sort = "recent"
+    elif _LISTING_TOP_RE.search(lowered) or _LISTING_VERB_RE.search(lowered):
+        sort = "fit"
+    else:
+        return None
+    match = _LISTING_COUNT_RE.search(lowered)
+    limit = int(match.group(1)) if match else 10
+    return sort, max(1, min(50, limit))
+
+
+def _template_answer(message, overview, top_skills, job_rows, skill, listing_sort=None):
     lines = []
+    if listing_sort and job_rows:
+        label = "Most recent postings" if listing_sort == "recent" else "Top postings by fit"
+        lines.append(f"{label}:")
+        for row in job_rows:
+            detail = (
+                f"saved {row.get('saved_at')}"
+                if listing_sort == "recent"
+                else f"fit {row.get('fit_score')}"
+            )
+            lines.append(
+                f"- {row.get('title')} at {row.get('company')} "
+                f"({row.get('location')}, {detail})."
+            )
     if overview:
         total = sum(int(row.get("total_jobs_tracked") or 0) for row in overview)
         lines.append(f"Across {total:,} tracked postings:")
@@ -403,7 +461,7 @@ def _template_answer(message, overview, top_skills, job_rows, skill):
             f"{entry.get('skill')} ({entry.get('job_count')})" for entry in top_skills[:10]
         )
         lines.append(f"Most in-demand skills: {skills}.")
-    if skill and job_rows:
+    if skill and job_rows and not listing_sort:
         lines.append(f"For '{skill}', {len(job_rows)} top postings by fit:")
         for row in job_rows[:5]:
             lines.append(
@@ -417,11 +475,12 @@ def _template_answer(message, overview, top_skills, job_rows, skill):
     return "\n".join(lines)
 
 
-def _llm_payload(message, overview, top_skills, job_rows, stream: bool):
+def _llm_payload(message, overview, top_skills, job_rows, stream: bool, listing_sort=None):
     data = {
-        "overview": overview,
+        "overview_categories": overview,
         "top_skills": top_skills,
-        "matching_jobs": job_rows,
+        "jobs": job_rows,
+        "jobs_sorted_by": listing_sort or "fit",
     }
     return {
         "model": settings.MARKET_CHAT_LLM_MODEL,
@@ -438,7 +497,7 @@ def _llm_payload(message, overview, top_skills, job_rows, stream: bool):
     }
 
 
-def _llm_answer(message, overview, top_skills, job_rows):
+def _llm_answer(message, overview, top_skills, job_rows, listing_sort=None):
     """Ask the configured model endpoint. Returns (text, error).
 
     Routed Windows-first / VM-fallback (see src/core/llm_routing.py):
@@ -457,7 +516,7 @@ def _llm_answer(message, overview, top_skills, job_rows):
     if not url:
         return None, None
     model = settings.MARKET_CHAT_LLM_MODEL
-    payload = _llm_payload(message, overview, top_skills, job_rows, stream=False)
+    payload = _llm_payload(message, overview, top_skills, job_rows, stream=False, listing_sort=listing_sort)
     try:
         response = attempt_with_failover(
             model,
@@ -491,8 +550,9 @@ def _llm_answer(message, overview, top_skills, job_rows):
 
 
 def _gather_market_data(message):
-    """Fetch overview + top skills (+ skill-matched jobs) from the public
-    MCP surface. Returns (overview, top_skills, job_rows, skill, trace).
+    """Fetch overview + top skills (+ jobs for a skill or listing
+    intent) from the public MCP surface. Returns (overview,
+    top_skills, job_rows, skill, trace, listing_sort).
     Shared by the JSON and the streaming answers so both stay identical
     in grounding."""
     trace = []
@@ -523,13 +583,22 @@ def _gather_market_data(message):
         trace.append({"method": "resources/read", "error": str(exc)[:200]})
 
     skill = _find_skill(message, top_skills)
-    if skill:
+    listing = _listing_intent(message)
+    listing_sort = listing[0] if listing else None
+    if skill or listing:
+        arguments = {
+            "min_score": 0,
+            "limit": listing[1] if listing else 5,
+            "sort": listing_sort or "fit",
+        }
+        if skill:
+            arguments["skill"] = skill
         try:
             req, resp = _mcp_rpc(
                 "tools/call",
                 {
                     "name": "query_jobs_by_criteria",
-                    "arguments": {"skill": skill, "min_score": 0, "limit": 5},
+                    "arguments": arguments,
                 },
             )
             trace.append({"method": "tools/call", "request": req, "response": resp})
@@ -543,7 +612,7 @@ def _gather_market_data(message):
         except Exception as exc:
             logger.warning("Market-chat tool call failed: %s", exc)
             trace.append({"method": "tools/call", "error": str(exc)[:200]})
-    return overview, top_skills, job_rows, skill, trace
+    return overview, top_skills, job_rows, skill, trace, listing_sort
 
 
 def answer_question(message: str, client_ip: str) -> dict:
@@ -560,7 +629,7 @@ def answer_question(message: str, client_ip: str) -> dict:
             "refused": True,
         }
 
-    overview, top_skills, job_rows, skill, trace = _gather_market_data(message)
+    overview, top_skills, job_rows, skill, trace, listing_sort = _gather_market_data(message)
 
     if not overview and not top_skills:
         return {
@@ -569,8 +638,8 @@ def answer_question(message: str, client_ip: str) -> dict:
             "llm_used": False,
         }
 
-    template = _template_answer(message, overview, top_skills, job_rows, skill)
-    llm_text, llm_error = _llm_answer(message, overview, top_skills, job_rows)
+    template = _template_answer(message, overview, top_skills, job_rows, skill, listing_sort)
+    llm_text, llm_error = _llm_answer(message, overview, top_skills, job_rows, listing_sort)
     if llm_text:
         return {"answer": llm_text, "trace": trace, "llm_used": True}
     result = {"answer": template, "trace": trace, "llm_used": False}
@@ -918,7 +987,7 @@ def _grounded_stream_events(message):
     """Previous behavior, kept as the fallback: backend pre-fetches
     fixed MCP data and streams a model summary grounded in it (or the
     template when the model is off)."""
-    overview, top_skills, job_rows, skill, trace = _gather_market_data(message)
+    overview, top_skills, job_rows, skill, trace, listing_sort = _gather_market_data(message)
     if not overview and not top_skills:
         yield _sse({
             "type": "token",
@@ -927,14 +996,14 @@ def _grounded_stream_events(message):
         yield _sse({"type": "trace", "trace": trace})
         yield _sse({"type": "done", "llm_used": False})
         return
-    template = _template_answer(message, overview, top_skills, job_rows, skill)
+    template = _template_answer(message, overview, top_skills, job_rows, skill, listing_sort)
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
             "content": (
                 f"Question: {message}\n\nMARKET DATA:\n"
-                f"{json.dumps({'overview': overview, 'top_skills': top_skills, 'matching_jobs': job_rows}, default=str)}"
+                f"{json.dumps({'overview_categories': overview, 'top_skills': top_skills, 'jobs': job_rows, 'jobs_sorted_by': listing_sort or 'fit'}, default=str)}"
             ),
         },
     ]
