@@ -100,6 +100,100 @@ def asked_for_details(history) -> bool:
     return False
 
 
+# The drawer offers the appointment/notify choice with this wording
+# (guardrails prompt). The state machine below recognises the offer so
+# a visitor's "yes" advances the flow deterministically instead of
+# falling through to the model, which used to re-list contact methods
+# and repeat the offer in a loop.
+OFFER_PHRASES = (
+    "make an appointment",
+    "inform him that you are reaching out",
+)
+
+ASK_DETAILS_REPLY = (
+    "Great -- please share your name and the best way to reach you "
+    "(email or phone, required), plus your reason and a few times "
+    "that work for you (optional), and I'll pass it to Omkar."
+)
+ASK_CONTACT_REPLY = (
+    "Thanks -- I still need a way for Omkar to reach you. Please "
+    "share your name and your email address or phone number, and "
+    "I'll pass it to him right away."
+)
+
+def _last_assistant_text(history) -> str:
+    if not history:
+        return ""
+    for turn in reversed(history[-MAX_HISTORY_TURNS:]):
+        if isinstance(turn, dict) and turn.get("role") == "assistant":
+            return str(turn.get("text") or "")
+    return ""
+
+
+def offered_appointment(history) -> bool:
+    """True when the last assistant turn offered the appointment /
+    notify choice."""
+    text = _last_assistant_text(history).lower()
+    return any(phrase in text for phrase in OFFER_PHRASES)
+
+
+def is_affirmation(message: str) -> bool:
+    """True for a short yes-style reply ('yes', 'Yes, please', 'sure')."""
+    # Punctuation-insensitive: 'Yes, please' must match -- it is the
+    # exact reply that looped in production.
+    words = re.sub(r"[^a-z ]", " ", (message or "").lower()).split()
+    if not words or len(words) > 4:
+        return False
+    if words[0] in ("yes", "yeah", "yep", "sure", "ok", "okay"):
+        return True
+    return " ".join(words) in (
+        "please",
+        "sounds good",
+        "go ahead",
+        "do it",
+        "absolutely",
+        "of course",
+        "sure thing",
+    )
+
+
+def _message_has_intent(message: str) -> bool:
+    """Appointment/notify intent in the visitor's own words (history
+    excluded -- the drawer's offer always contains these words)."""
+    lowered = (message or "").lower()
+    return any(word in lowered for word in _APPOINTMENT_WORDS + _NOTIFY_WORDS)
+
+
+def next_flow_reply(history, message: str):
+    """Deterministic next step of the appointment/notify flow, or None
+    when the model should answer.
+
+    The conversation state machine cannot live in the prompt alone: a
+    small model given 'Yes, please' re-listed contact methods and
+    repeated the offer forever. States handled here, before the model:
+    - offer made + visitor affirms (no contact info yet) -> ask details
+    - details asked + reply still has no email/phone -> ask again,
+      specifically for the contact channel
+    A message carrying contact info returns None (detect_submission
+    owns it), and a fresh question returns None so visitors are never
+    trapped in the flow."""
+    if not message or has_contact_info(message):
+        return None
+    if asked_for_details(history):
+        if is_affirmation(message) or _message_has_intent(message):
+            return ASK_CONTACT_REPLY
+        # A name-only or short reply is still the visitor answering
+        # the ask; a longer question is a topic change.
+        if "?" not in message and len(message.split()) <= 8:
+            return ASK_CONTACT_REPLY
+        return None
+    if offered_appointment(history) and (
+        is_affirmation(message) or _message_has_intent(message)
+    ):
+        return ASK_DETAILS_REPLY
+    return None
+
+
 def has_appointment_intent(message: str, history=None) -> bool:
     """True when the message (or the recent conversation) carries
     appointment/notify intent -- 'yes' to the drawer's offer, a request

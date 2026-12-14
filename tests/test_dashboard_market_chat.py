@@ -336,7 +336,7 @@ def test_agent_rejects_unknown_resource_and_tool():
 
 
 def test_guardrails_file_loads():
-    assert market_chat._GUARDRAILS["version"] == 1
+    assert market_chat._GUARDRAILS["version"] == 2
     assert market_chat._GUARDRAILS["tools"]["max_tool_rounds"] == 4
     assert market_chat.llm_profile()["model"] == "qwen2.5:3b"
     assert "key" not in json.dumps(market_chat.llm_profile()).lower()

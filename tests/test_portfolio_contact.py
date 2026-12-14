@@ -253,3 +253,93 @@ def test_ensure_contact_requests_table(monkeypatch):
         "CREATE TABLE IF NOT EXISTS portfolio_contact_requests" in s
         for s in store["statements"]
     )
+
+
+# ------------------------------------------------------- flow state machine
+# Regression for the 2026-12-14 loop: the drawer offered an
+# appointment, the visitor said "Yes, please", and the model re-listed
+# contact methods and repeated the offer instead of asking for details.
+
+OFFER_HISTORY = [
+    {"role": "user", "text": "tell me about the Omkar and who are you ?"},
+    {
+        "role": "assistant",
+        "text": (
+            "I am Omkar's Portfolio Assistant. ... Would you like to "
+            "make an appointment, or would you like me to inform him "
+            "that you are reaching out? If so, please share your name "
+            "and the best way to reach you."
+        ),
+    },
+]
+
+
+def test_flow_yes_to_offer_asks_for_details():
+    # His transcript's offer already contained the ask ("share your
+    # name..."), so a yes lands in the re-ask state -- either way the
+    # flow advances instead of looping the contact dump.
+    reply = portfolio_contact.next_flow_reply(OFFER_HISTORY, "Yes, please")
+    assert reply == portfolio_contact.ASK_CONTACT_REPLY
+    pure_offer = [
+        {"role": "user", "text": "How do I contact him?"},
+        {
+            "role": "assistant",
+            "text": (
+                "GitHub: https://github.com/sri1513\n"
+                "Would you like to make an appointment, or would you "
+                "like me to inform him that you are reaching out?"
+            ),
+        },
+    ]
+    reply = portfolio_contact.next_flow_reply(pure_offer, "Yes, please")
+    assert reply == portfolio_contact.ASK_DETAILS_REPLY
+    # The ask carries the detector phrase so the next turn's state
+    # (asked_for_details) is recognisable.
+    assert portfolio_contact.asked_for_details(
+        OFFER_HISTORY + [{"role": "assistant", "text": reply}]
+    )
+
+
+def test_flow_yes_after_ask_reasks_for_contact():
+    reply = portfolio_contact.next_flow_reply(ASK_HISTORY, "yes")
+    assert reply == portfolio_contact.ASK_CONTACT_REPLY
+
+
+def test_flow_name_only_reply_reasks_for_contact():
+    reply = portfolio_contact.next_flow_reply(ASK_HISTORY, "Priya Sharma")
+    assert reply == portfolio_contact.ASK_CONTACT_REPLY
+
+
+def test_flow_contact_info_belongs_to_submission():
+    assert (
+        portfolio_contact.next_flow_reply(
+            ASK_HISTORY, "Priya, priya@example.com"
+        )
+        is None
+    )
+    assert portfolio_contact.detect_submission(
+        ASK_HISTORY, "Priya, priya@example.com"
+    )
+
+
+def test_flow_fresh_question_not_trapped():
+    assert (
+        portfolio_contact.next_flow_reply(
+            ASK_HISTORY, "What projects has he built with Databricks?"
+        )
+        is None
+    )
+    assert (
+        portfolio_contact.next_flow_reply(
+            OFFER_HISTORY, "What is his experience with Kafka?"
+        )
+        is None
+    )
+
+
+def test_flow_no_offer_no_interference():
+    history = [
+        {"role": "user", "text": "hi"},
+        {"role": "assistant", "text": "Hello, ask me about Omkar."},
+    ]
+    assert portfolio_contact.next_flow_reply(history, "yes") is None

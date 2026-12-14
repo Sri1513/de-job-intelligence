@@ -121,9 +121,13 @@ PUBLIC_TOOLS = [
     {
         "name": "query_jobs_by_criteria",
         "description": (
-            "Read-only search over sanitized public postings. Filter by "
-            "skill and/or minimum fit score. Returns public fields only: "
-            "no status, sponsorship, notes, metadata, or application state."
+            "Read-only search over sanitized public postings. Use this "
+            "for any request to list, show, or find jobs (recent jobs, "
+            "top jobs, jobs for a skill). Filter by skill and/or "
+            "minimum fit score; sort 'recent' for newest first, 'fit' "
+            "(default) for highest fit score first. Returns public "
+            "fields only: no status, sponsorship, notes, metadata, or "
+            "application state."
         ),
         "annotations": {
             "readOnlyHint": True,
@@ -136,7 +140,14 @@ PUBLIC_TOOLS = [
             "properties": {
                 "skill": {
                     "type": "string",
-                    "description": "Skill to match, e.g. Databricks. Case-insensitive.",
+                    "description": (
+                        "Tool skill tag exactly as stored, e.g. "
+                        "Databricks, Apache Spark, dbt, Kafka. "
+                        "Case-insensitive. Job categories such as "
+                        "'Data Engineering' or 'DevOps' are NOT skills "
+                        "and match nothing -- omit skill for general "
+                        "or recent jobs."
+                    ),
                 },
                 "min_score": {
                     "type": "number",
@@ -152,6 +163,17 @@ PUBLIC_TOOLS = [
                     "type": "integer",
                     "description": "Pagination offset, 0-10000. Defaults to 0.",
                     "default": 0,
+                },
+                "sort": {
+                    "type": "string",
+                    "enum": ["fit", "recent"],
+                    "description": (
+                        "'recent' orders newest postings first; 'fit' "
+                        "(default) orders highest fit score first. Use "
+                        "'recent' whenever the user asks for recent or "
+                        "latest jobs."
+                    ),
+                    "default": "fit",
                 },
             },
         },
@@ -180,6 +202,30 @@ def _rows_to_json(rows):
     return json.loads(json.dumps(rows, default=str))
 
 
+def _rows_as_dicts(rows, columns):
+    """Rows as self-describing objects. The reader cursor returns plain
+    tuples, so a bare JSON array forces every consumer (including small
+    chat models) to guess field meanings positionally -- the root cause
+    of category rows being narrated as individual jobs. Dict-shaped
+    rows pass through; tuple rows are zipped with the SELECT columns."""
+    out = []
+    for row in rows or []:
+        if isinstance(row, dict):
+            out.append(_rows_to_json([row])[0])
+        else:
+            out.append(_rows_to_json([dict(zip(columns, row))])[0])
+    return out
+
+
+def _date_only(value):
+    """ISO date (YYYY-MM-DD) from a timestamp value, or None. Chat
+    answers must never echo raw timestamps with microseconds."""
+    if value is None:
+        return None
+    text = str(value)
+    return text[:10] if len(text) >= 10 else text
+
+
 def _read_profile_data():
     """Read and validate the curated public profile file. Raises
     ValueError when the file is missing or not valid JSON, so the
@@ -199,7 +245,32 @@ def _read_profile_data():
 # non-numeric values. Same pattern as migration 004's metrics view.
 
 
+_OVERVIEW_COLUMNS = [
+    "job_category",
+    "total_jobs_tracked",
+    "average_fit_score",
+    "high_match_jobs",
+    "unique_hiring_companies",
+    "last_ingested_at",
+]
+_TOP_SKILL_COLUMNS = ["skill", "job_count"]
+_JOB_COLUMNS = [
+    "job_id",
+    "title",
+    "company",
+    "location",
+    "job_category",
+    "fit_score",
+    "saved_at",
+    "job_url",
+    "description_preview",
+    "match_score",
+]
+
+
 def _fetch_overview(conn):
+    """Aggregate metrics per job CATEGORY, wrapped so no consumer can
+    mistake category rows for individual job postings."""
     with conn.cursor() as cur:
         cur.execute(
             "SELECT job_category, total_jobs_tracked, average_fit_score, "
@@ -207,7 +278,17 @@ def _fetch_overview(conn):
             "FROM scout.v_dashboard_market_metrics "
             "ORDER BY total_jobs_tracked DESC"
         )
-        return _rows_to_json(cur.fetchall())
+        categories = _rows_as_dicts(cur.fetchall(), _OVERVIEW_COLUMNS)
+    for row in categories:
+        row["last_ingested_at"] = _date_only(row.get("last_ingested_at"))
+    return {
+        "note": (
+            "Aggregate counts per job category. These rows are "
+            "categories, NOT individual job postings. To list actual "
+            "jobs, call query_jobs_by_criteria."
+        ),
+        "categories": categories,
+    }
 
 
 def _fetch_top_skills(conn, limit=TOP_SKILLS_LIMIT):
@@ -218,7 +299,7 @@ def _fetch_top_skills(conn, limit=TOP_SKILLS_LIMIT):
             "GROUP BY skill ORDER BY job_count DESC, skill ASC LIMIT %s",
             (limit,),
         )
-        return _rows_to_json(cur.fetchall())
+        return _rows_as_dicts(cur.fetchall(), _TOP_SKILL_COLUMNS)
 
 
 def _fetch_skill_count(conn, skill):
@@ -236,7 +317,7 @@ def _fetch_skill_count(conn, skill):
         return row["job_count"] if isinstance(row, dict) else row[0]
 
 
-def _query_jobs(conn, skill, min_score, limit, offset=0):
+def _query_jobs(conn, skill, min_score, limit, offset=0, sort="fit"):
     # Score expression reused in SELECT and WHERE so ordering and
     # filtering agree, and so no non-numeric fit_score is ever cast.
     score_expr = (
@@ -256,6 +337,13 @@ def _query_jobs(conn, skill, min_score, limit, offset=0):
     if offset > 0:
         offset_clause = " OFFSET %s"
         params.append(offset)
+    # Fixed strings only -- sort is validated against an allowlist in
+    # _clean_sort before it can reach this branch.
+    order_by = (
+        "a.saved_at DESC NULLS LAST, match_score DESC NULLS LAST"
+        if sort == "recent"
+        else "match_score DESC NULLS LAST, a.saved_at DESC NULLS LAST"
+    )
     sql = (
         "SELECT a.job_id, a.title, a.company, a.location, a.job_category, "
         "a.fit_score, a.saved_at, a.job_url, a.description_preview, "
@@ -263,12 +351,15 @@ def _query_jobs(conn, skill, min_score, limit, offset=0):
         "FROM scout.v_dashboard_job_analytics a "
         f"{join} "
         f"WHERE {score_expr} >= %s "
-        "ORDER BY match_score DESC NULLS LAST, a.saved_at DESC NULLS LAST "
+        f"ORDER BY {order_by} "
         f"LIMIT %s{offset_clause}"
     )
     with conn.cursor() as cur:
         cur.execute(sql, tuple(params))
-        return _rows_to_json(cur.fetchall())
+        jobs = _rows_as_dicts(cur.fetchall(), _JOB_COLUMNS)
+    for row in jobs:
+        row["saved_at"] = _date_only(row.get("saved_at"))
+    return jobs
 
 
 # ------------------------------------------------------------------ args
@@ -307,6 +398,14 @@ def _clean_skill(value):
         raise ValueError("skill must be at most 100 characters")
     cleaned = value.strip().lower()
     return cleaned or None
+
+
+def _clean_sort(value):
+    if value is None:
+        return "fit"
+    if not isinstance(value, str) or value.strip().lower() not in ("fit", "recent"):
+        raise ValueError("sort must be 'fit' or 'recent'")
+    return value.strip().lower()
 
 
 # ---------------------------------------------------------------- handler
@@ -494,14 +593,42 @@ async def handle_public_rpc(request: Request) -> JSONResponse | Response:
                 min_score = _clamp_min_score(arguments.get("min_score"))
                 limit = _clamp_limit(arguments.get("limit"))
                 offset = _clamp_offset(arguments.get("offset"))
+                sort = _clean_sort(arguments.get("sort"))
             except ValueError as exc:
                 return _error(rpc_id, -32602, str(exc))
             with _reader_connection() as conn:
-                rows = _query_jobs(conn, skill, min_score, limit, offset=offset)
+                rows = _query_jobs(
+                    conn, skill, min_score, limit, offset=offset, sort=sort
+                )
+                hint = None
+                if not rows and skill:
+                    # Deterministic recovery guidance: a category name
+                    # passed as skill matches nothing, and a small chat
+                    # model otherwise concludes no jobs exist. Name
+                    # real skill tags and the retry that works.
+                    top = _fetch_top_skills(conn, limit=5)
+                    examples = ", ".join(
+                        str(row.get("skill")) for row in top if row.get("skill")
+                    )
+                    hint = (
+                        f"No postings are tagged with skill '{skill}'. "
+                        "The skill filter matches tool skill tags"
+                        + (f" such as: {examples}. " if examples else ". ")
+                        + "Job categories like 'Data Engineering' are "
+                        "not skills. Retry without the skill filter "
+                        "for general or recent jobs."
+                    )
             logger.info("Public MCP tool executed: %s", name)
+            payload = {"jobs": rows, "count": len(rows), "sort": sort}
+            if hint:
+                payload["hint"] = hint
             return _result(
                 rpc_id,
-                {"content": [{"type": "text", "text": json.dumps(rows, default=str)}]},
+                {
+                    "content": [
+                        {"type": "text", "text": json.dumps(payload, default=str)}
+                    ]
+                },
             )
 
         return _error(rpc_id, -32601, f"Method '{method}' not found")
