@@ -58,3 +58,29 @@ def test_recruiter_digest_wrapper():
 def test_empty_and_garbage():
     assert parse_glassdoor_html_email("", date(2026, 12, 18)) == []
     assert parse_glassdoor_html_email("<p>hello</p>", None) == []
+
+
+def test_extract_glassdoor_id():
+    from src.engine.jit_enrichment import extract_glassdoor_id
+
+    assert extract_glassdoor_id(
+        "https://www.glassdoor.com/partner/jobListing.htm?jobListingId=1010354962351"
+    ) == "1010354962351"
+    assert extract_glassdoor_id(
+        "https://www.glassdoor.com/job-listing/j?jl=1010354962351"
+    ) == "1010354962351"
+    assert extract_glassdoor_id("https://www.linkedin.com/jobs/view/123") is None
+    assert extract_glassdoor_id(None) is None
+
+
+def test_exact_glassdoor_id_match_wins():
+    from src.engine.jit_enrichment import _find_qualified_match
+
+    found = [
+        {"title": "Data Engineer", "company": "Other Co", "location": "Remote",
+         "job_url": "https://www.glassdoor.com/job-listing/j?jl=999"},
+        {"title": "data engineer II", "company": "Starbucks", "location": "Nashville, TN",
+         "job_url": "https://www.glassdoor.com/job-listing/j?jl=1010354962351"},
+    ]
+    match = _find_qualified_match(found, "Starbucks", glassdoor_id="1010354962351")
+    assert match["company"] == "Starbucks"
