@@ -238,6 +238,42 @@ def process_due(svc, live=False, now=None):
     return done
 
 
+def scan_replies(svc, live=False):
+    """Stamp replied_at when a recruiter replies, even after follow-up.
+
+    Covers waiting + followed_up rows with a thread, sent in last 14d,
+    so the dashboard Replied tag stays current."""
+    my_email = svc.users().getProfile(userId="me").execute()["emailAddress"]
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT outreach_id, short_id, gmail_thread_id
+                FROM scout.outreach_tracking
+                WHERE is_current = TRUE AND replied_at IS NULL
+                  AND gmail_thread_id IS NOT NULL
+                  AND follow_up_state IN ('waiting', 'followed_up')
+                  AND sent_at > now() - interval '14 days'
+                ORDER BY sent_at DESC LIMIT 50
+            """)
+            rows = [dict(r) for r in cur.fetchall()]
+    found = 0
+    for row in rows:
+        try:
+            replied, replied_at = thread_has_reply(
+                svc, row["gmail_thread_id"], my_email)
+        except Exception:  # noqa: BLE001
+            logger.exception("%s reply scan failed", row["short_id"])
+            continue
+        if replied:
+            logger.info("%s replied at %s", row["short_id"], replied_at)
+            if live:
+                _update(row["outreach_id"],
+                        "follow_up_state='replied', replied_at=%s",
+                        (replied_at,))
+            found += 1
+    return found
+
+
 def _update(outreach_id, set_clause, params):
     with get_db_connection() as conn:
         with conn.cursor() as cur:
@@ -257,8 +293,9 @@ def main():
     svc = gmail_service()
     stamped = scan_sent(svc, live=args.live)
     sent = process_due(svc, live=args.live)
-    logger.info("done: stamped=%d followups=%d live=%s",
-                stamped, sent, args.live)
+    replies = scan_replies(svc, live=args.live)
+    logger.info("done: stamped=%d followups=%d replies=%d live=%s",
+                stamped, sent, replies, args.live)
 
 
 if __name__ == "__main__":

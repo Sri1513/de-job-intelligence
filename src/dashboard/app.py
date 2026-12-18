@@ -110,6 +110,9 @@ def redact_alert_for_public(alert: dict) -> dict:
     """
     alert = dict(alert)
     alert["whatsapp_raw"] = None
+    # Follow-up/reply state is private: visible only after login.
+    alert["follow_up_sent_at"] = None
+    alert["replied_at"] = None
     return alert
 
 
@@ -1156,7 +1159,8 @@ async def api_whatsapp_alerts(request: Request) -> JSONResponse:
     query = """
         SELECT o.outreach_id, o.short_id, o.company_name, o.job_title, 
                o.recruiter_name, o.status, o.created_at, o.resume_doc_url, 
-               o.gmail_draft_id, o.metadata, h.name as helper_name, h.email as helper_email
+               o.gmail_draft_id, o.metadata, o.follow_up_sent_at, o.replied_at,
+               h.name as helper_name, h.email as helper_email
         FROM scout.outreach_tracking o
         LEFT JOIN scout.helpers h ON o.helper_id = h.helper_id
         WHERE o.is_current = TRUE
@@ -1200,6 +1204,10 @@ async def api_whatsapp_alerts(request: Request) -> JSONResponse:
                         "helper_email": row.get("helper_email") or "",
                         "recipient_email": meta.get("recipient_email") or "N/A",
                         "whatsapp_raw": whatsapp_message,
+                        "follow_up_sent_at": serialize_for_json(
+                            row.get("follow_up_sent_at")
+                        ),
+                        "replied_at": serialize_for_json(row.get("replied_at")),
                     }
                 )
     except Exception as exc:

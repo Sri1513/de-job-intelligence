@@ -139,6 +139,40 @@
             background-color: var(--dj-glass-bg-hover);
         }
 
+
+        /* Glass dropdown menus: native select popups ignore the glass
+           theme (white list, invisible text) — custom glass tile instead */
+        select.dj-glass-select { color-scheme: dark; }
+        select.dj-glass-select option {
+            background-color: #0b1224; color: #e2e8f0;
+        }
+        .dj-select-wrap { position: relative; display: inline-block; }
+        .dj-select-btn {
+            background-color: var(--dj-glass-sub-bg, rgba(2,6,23,0.72));
+            border: 1px solid var(--dj-glass-sub-border, rgba(255,255,255,0.14));
+            backdrop-filter: var(--dj-glass-sub-blur, blur(20px) saturate(1.4));
+            -webkit-backdrop-filter: var(--dj-glass-sub-blur, blur(20px) saturate(1.4));
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.10);
+            color: #e2e8f0; border-radius: 0.375rem; cursor: pointer;
+            text-align: left; white-space: nowrap;
+        }
+        .dj-select-menu {
+            position: absolute; top: calc(100% + 6px); left: 0; z-index: 60;
+            min-width: 100%; padding: 6px; border-radius: 12px;
+            background-color: var(--dj-glass-bg, rgba(9,14,28,0.82));
+            border: 1px solid var(--dj-glass-border, rgba(255,255,255,0.14));
+            backdrop-filter: var(--dj-glass-blur, blur(36px) saturate(1.6));
+            -webkit-backdrop-filter: var(--dj-glass-blur, blur(36px) saturate(1.6));
+            box-shadow: var(--dj-glass-shadow, 0 24px 52px rgba(0,0,0,0.56));
+        }
+        .dj-select-item {
+            display: block; width: 100%; text-align: left; cursor: pointer;
+            padding: 6px 10px; border-radius: 8px; color: #e2e8f0;
+            background: transparent; border: none; white-space: nowrap;
+        }
+        .dj-select-item:hover { background: rgba(99,102,241,0.35); }
+        .dj-select-item.dj-selected { background: rgba(79,70,229,0.55); color: #fff; }
+
         /* Tinted macOS Glass for accent action buttons — keeps every color hue intact */
         body:not([data-glass="solid"]) .dj-color-glass {
             backdrop-filter: blur(16px) saturate(1.4);
@@ -276,6 +310,7 @@
                     <option value="indeed">Indeed</option>
                     <option value="linkedin">LinkedIn</option>
                     <option value="career site">Career Site</option>
+                    <option value="glassdoor">Glassdoor</option>
                 </select>
             </div>
         </div>
@@ -1581,6 +1616,71 @@
             applyWallpaperAndFit();
             loadWallpaperGallery(false);
         })();
+    </script>
+
+    <script>
+    // Turn every native <select> into a glass-tile dropdown menu.
+    // Native popup lists render white/invisible under the glass theme.
+    (function () {
+        function enhance(sel) {
+            if (sel.dataset.djEnhanced) return;
+            sel.dataset.djEnhanced = '1';
+            sel.classList.add('dj-glass-select');
+            const wrap = document.createElement('span');
+            wrap.className = 'dj-select-wrap';
+            sel.parentNode.insertBefore(wrap, sel);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'dj-select-btn ' + sel.className;
+            const menu = document.createElement('div');
+            menu.className = 'dj-select-menu';
+            menu.style.display = 'none';
+            function label() {
+                const o = sel.options[sel.selectedIndex];
+                btn.textContent = (o ? o.textContent : '') + ' \u25BE';
+            }
+            function build() {
+                menu.innerHTML = '';
+                [...sel.options].forEach((o, i) => {
+                    const item = document.createElement('button');
+                    item.type = 'button';
+                    item.className = 'dj-select-item' +
+                        (i === sel.selectedIndex ? ' dj-selected' : '');
+                    item.textContent = o.textContent;
+                    item.onclick = () => {
+                        sel.selectedIndex = i;
+                        sel.dispatchEvent(new Event('change', {bubbles: true}));
+                        label(); menu.style.display = 'none';
+                    };
+                    menu.appendChild(item);
+                });
+            }
+            btn.onclick = (e) => {
+                e.stopPropagation();
+                document.querySelectorAll('.dj-select-menu').forEach(m => {
+                    if (m !== menu) m.style.display = 'none';
+                });
+                build();
+                menu.style.display =
+                    menu.style.display === 'none' ? 'block' : 'none';
+            };
+            document.addEventListener('click', () => {
+                menu.style.display = 'none';
+            });
+            sel.addEventListener('change', label);
+            sel.style.display = 'none';
+            wrap.appendChild(btn);
+            wrap.appendChild(menu);
+            wrap.appendChild(sel);
+            label();
+        }
+        function enhanceAll() {
+            document.querySelectorAll('select').forEach(enhance);
+        }
+        document.addEventListener('DOMContentLoaded', enhanceAll);
+        new MutationObserver(enhanceAll).observe(document.body,
+            {childList: true, subtree: true});
+    })();
     </script>
 </body>
 </html>
