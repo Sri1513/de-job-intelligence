@@ -39,8 +39,8 @@ ET = ZoneInfo("America/New_York")
 
 
 def gmail_service():
-    from google.oauth2.credentials import Credentials
     from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
 
     token = os.environ.get("GOOGLE_TOKEN_FILE", "token.json")

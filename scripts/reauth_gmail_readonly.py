@@ -5,7 +5,10 @@ Usage on VM (inside mcp-server container):
   python scripts/reauth_gmail_readonly.py code CODE  -> exchanges, writes token.json
 Backs up old token.json to token.json.bak first.
 """
-import json, pathlib, shutil, sys
+import pathlib
+import shutil
+import sys
+
 from google_auth_oauthlib.flow import Flow
 
 SCOPES = [
