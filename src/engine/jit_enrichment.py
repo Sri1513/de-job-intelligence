@@ -43,7 +43,7 @@ from src.engine.scraper import (
 logger = logging.getLogger(__name__)
 
 ENRICHMENT_RETRY_DAYS = 7
-WIDENING_BOARDS = ("linkedin", "indeed", "zip_recruiter")
+WIDENING_BOARDS = ("linkedin", "indeed", "glassdoor", "zip_recruiter")
 
 _US_STATE_ABBR = frozenset(
     s.lower()
