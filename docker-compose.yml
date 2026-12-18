@@ -54,6 +54,11 @@ services:
       - ./data/oauth:/app/data/oauth
       - ./logs:/app/logs
       - ./config:/app/config
+      # Antigravity CLI for follow-up DAG drafting (host install + auth;
+      # binary ro, auth/state dirs rw for token refresh)
+      - /home/ubuntu/.local/bin/agy:/usr/local/bin/agy:ro
+      - /home/ubuntu/.gemini:/root/.gemini
+      - /home/ubuntu/.config/antigravity:/root/.config/antigravity
     restart: unless-stopped
 
   dashboard:
