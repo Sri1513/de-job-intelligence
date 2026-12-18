@@ -43,7 +43,7 @@ from src.engine.scraper import (
 logger = logging.getLogger(__name__)
 
 ENRICHMENT_RETRY_DAYS = 7
-WIDENING_BOARDS = ("linkedin", "indeed", "zip_recruiter")
+WIDENING_BOARDS = ("linkedin", "indeed", "glassdoor", "zip_recruiter")
 
 _US_STATE_ABBR = frozenset(
     s.lower()
@@ -114,18 +114,39 @@ def is_us_location(job: dict) -> bool:
     return False
 
 
-def _find_qualified_match(found_jobs: list, company: str, linkedin_id: str | None = None):
+def extract_glassdoor_id(job_url: str | None) -> str | None:
+    """Glassdoor listing id from an email partner link (jobListingId=)
+    or a JobSpy job_url (jl=); None when absent."""
+    if not job_url:
+        return None
+    m = re.search(r"(?:jobListingId=|[?&]jl=)(\d+)", job_url)
+    return m.group(1) if m else None
+
+
+def _find_qualified_match(
+    found_jobs: list,
+    company: str,
+    linkedin_id: str | None = None,
+    glassdoor_id: str | None = None,
+):
     """First JobSpy result matching the job's company + a relevant role.
 
     Exact match wins: a JobSpy result whose URL carries the same LinkedIn
-    job ID IS the posting — accept it outright, no fuzzy company/title
-    checks. Falls back to the fuzzy company + role + US-location match.
+    or Glassdoor job ID IS the posting — accept it outright, no fuzzy
+    company/title checks. Falls back to the fuzzy company + role +
+    US-location match.
     """
     for fj in found_jobs:
         fj_url = str(fj.get("job_url") or "")
         if linkedin_id and f"/jobs/view/{linkedin_id}" in fj_url:
             logger.info(
                 "   -> Exact LinkedIn ID match: '%s' at '%s'",
+                fj.get("title"), fj.get("company"),
+            )
+            return fj
+        if glassdoor_id and extract_glassdoor_id(fj_url) == glassdoor_id:
+            logger.info(
+                "   -> Exact Glassdoor ID match: '%s' at '%s'",
                 fj.get("title"), fj.get("company"),
             )
             return fj
@@ -161,7 +182,7 @@ def _find_qualified_match(found_jobs: list, company: str, linkedin_id: str | Non
 def enrich_job_description(title: str, company: str, job_url: str | None) -> dict | None:
     """One live widening pass for a single job; qualified job dict or None.
 
-    Walks LinkedIn -> Indeed -> ZipRecruiter (each with its own rate limit),
+    Walks LinkedIn -> Indeed -> Glassdoor -> ZipRecruiter (rate-limited),
     then one targeted LinkedIn guest-API request for the exact posting ID as
     a last resort. Returns None on any miss or failure — callers treat None
     as "keep the placeholder". Never raises.
@@ -171,6 +192,7 @@ def enrich_job_description(title: str, company: str, job_url: str | None) -> dic
             return None
         search_query = f"{title} {company}"
         linkedin_id = extract_linkedin_id(job_url)
+        glassdoor_id = extract_glassdoor_id(job_url)
 
         for idx, board in enumerate(WIDENING_BOARDS):
             if idx > 0:
@@ -185,7 +207,9 @@ def enrich_job_description(title: str, company: str, job_url: str | None) -> dic
                 is_remote=True,
                 site_name=[board],
             )
-            qualified = _find_qualified_match(found_jobs, company, linkedin_id)
+            qualified = _find_qualified_match(
+                found_jobs, company, linkedin_id, glassdoor_id
+            )
             if qualified:
                 return qualified
             logger.info("   -> %s widening missed; trying next board...", board)

@@ -289,6 +289,11 @@ def fetch_scraped_jobs(
                     is_remote=is_remote,
                     job_type="contract" if c2c_only else None,
                     country_indeed="usa",  # Always pass 'usa' so JobSpy never encounters None.strip()
+                    # Glassdoor search rows carry NO description; without
+                    # this, widening matches a job and borrows an empty JD
+                    # (verified live 2026-12-18 via de-lab proxy: exact
+                    # jl match returned a 6,234-char description).
+                    fetch_description=(site == "glassdoor"),
                 )
 
                 if df is None or df.empty:
