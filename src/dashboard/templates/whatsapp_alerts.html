@@ -227,6 +227,20 @@
             }
         }
 
+
+        function followUpTags(item) {
+            // Tags render only when a real value exists; API nulls
+            // these for unauthenticated readers (visible after login).
+            let tags = '';
+            if (item.follow_up_sent_at) {
+                tags += `<div class="mt-1"><span class="px-2 py-0.5 rounded text-[11px] border font-mono bg-indigo-950 text-indigo-300 border-indigo-800">Follow-up: ${formatDate(item.follow_up_sent_at)}</span></div>`;
+            }
+            if (item.replied_at) {
+                tags += `<div class="mt-1"><span class="px-2 py-0.5 rounded text-[11px] border font-mono bg-emerald-950 text-emerald-300 border-emerald-800">Replied: ${formatDate(item.replied_at)}</span></div>`;
+            }
+            return tags;
+        }
+
         function renderDashboard() {
             document.getElementById('stats').innerText = `Showing ${filteredAlerts.length} of ${allAlerts.length} Alerts`;
             
@@ -265,6 +279,7 @@
                             <span class="px-2 py-0.5 rounded text-[11px] border font-mono ${dateBadgeClass}">
                                 Logged: ${formatDate(item.created_at)}
                             </span>
+                            ${followUpTags(item)}
                         </div>
                     </td>
                     <td class="p-4 align-top text-xs space-y-1">
@@ -340,7 +355,7 @@
                             <td class="py-3 px-2 font-mono text-xs text-amber-400">${item.short_id}</td>
                             <td class="py-3 px-2">
                                 <div class="font-semibold text-slate-200">${item.job_title}</div>
-                                <span class="px-2 py-0.5 rounded text-[10px] border font-mono ${dateBadgeClass}">${formatDate(item.created_at)}</span>
+                                <span class="px-2 py-0.5 rounded text-[10px] border font-mono ${dateBadgeClass}">${formatDate(item.created_at)}</span>${followUpTags(item)}
                             </td>
                             <td class="py-3 px-2 text-xs text-slate-300">👤 ${item.recruiter_name} (${item.recipient_email})</td>
                             <td class="py-3 px-2 text-xs text-indigo-300">🤝 ${item.helper_name}</td>
