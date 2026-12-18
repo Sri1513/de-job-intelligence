@@ -121,7 +121,7 @@ def test_widening_sleeps_between_boards(monkeypatch):
         # job_url=None -> no linkedin_id -> guest API skipped; all boards miss
         result = enrich_job_description("Data Engineer", "Acme Corp", None)
     assert result is None
-    assert mock_throttle.call_count == 2  # 3 boards -> 2 gaps
+    assert mock_throttle.call_count == 3  # 4 boards -> 3 gaps
     mock_throttle.assert_has_calls(
         [call("LINKEDIN_WIDEN_DELAY_S", 4.0), call("LINKEDIN_WIDEN_DELAY_S", 4.0)]
     )
