@@ -246,7 +246,11 @@ def fetch_jobs_from_email(limit: int = 10) -> list:
     try:
         mail = imaplib.IMAP4_SSL("imap.gmail.com")
         mail.login(email_user, email_password)
-        mail.select("INBOX")
+        # Job alerts are filtered out of INBOX into a label (skip inbox),
+        # so search All Mail; fall back to INBOX if unavailable.
+        status, _ = mail.select('"[Gmail]/All Mail"', readonly=True)
+        if status != "OK":
+            mail.select("INBOX", readonly=True)
 
         all_email_ids = set()
 
