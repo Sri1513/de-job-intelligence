@@ -425,17 +425,21 @@ def test_workday_adapter_use_curl_flag():
     assert WorkdayAdapter(_curl_company()).use_curl is True
 
 
-def test_config_intel_uses_curl():
+def test_config_intel_and_nea_use_curl():
+    # Intel and NEA (both wd1 tenants) fingerprint the HTTP client;
+    # they route through curl_cffi Chrome impersonation. Every other
+    # company keeps plain requests.
     config_path = (
         Path(__file__).resolve().parents[1] / "config" / "career_sites.yaml"
     )
     config = load_career_sites_config(str(config_path))
-    intel = [c for c in config.companies if c.slug == "intel"][0]
-    assert intel.params.get("use_curl") is True
+    for slug in ("intel", "nea"):
+        company = [c for c in config.companies if c.slug == slug][0]
+        assert company.params.get("use_curl") is True
     assert all(
         not c.params.get("use_curl")
         for c in config.companies
-        if c.slug != "intel"
+        if c.slug not in ("intel", "nea")
     )
 
 
@@ -1235,8 +1239,10 @@ def test_config_starbucks_enabled_live():
 
 def test_config_nea_enabled_live():
     # The real repo config: NEA must be enabled on the Workday adapter
-    # with the verified tenant/host/site (2026-12-12, fetched live from
-    # de-lab with plain requests — no use_curl, unlike Intel's wd1).
+    # with the verified tenant/host/site. NEA's wd1 tenant fingerprints
+    # the HTTP client like Intel's (plain requests 429'd 6 of 13 runs
+    # Dec 15-27; verified 2026-12-27 plain 429 vs curl_cffi 200), so
+    # use_curl is on. Search widened to "Engineer" 2026-12-27.
     config_path = (
         Path(__file__).resolve().parents[1] / "config" / "career_sites.yaml"
     )
@@ -1246,15 +1252,16 @@ def test_config_nea_enabled_live():
     company = nea[0]
     assert company.enabled is True
     assert company.ats == "workday"
+    assert company.search_text == "Engineer"
     assert company.params["tenant"] == "nea"
     assert company.params["host"] == "wd1"
     assert company.params["site"] == "ExternalCareers"
-    assert not company.params.get("use_curl")
+    assert company.params.get("use_curl") is True
     assert company.rate_limit_seconds == 10
     # And the adapter must actually resolve for it.
     adapter = get_adapter(company)
     assert isinstance(adapter, WorkdayAdapter)
-    assert adapter.use_curl is False
+    assert adapter.use_curl is True
 
 
 def test_main_scrapes_inside_scraper_proxy(monkeypatch):
