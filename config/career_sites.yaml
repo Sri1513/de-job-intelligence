@@ -104,20 +104,25 @@ companies:
     slug: "nea"
     ats: "workday"
     enabled: true
-    search_text: "Data Engineer"
+    search_text: "Engineer"
     rate_limit_seconds: 10
     params:
-      # Verified 2026-12-12 from de-lab (home IP) and from the sandbox:
       # POST https://nea.wd1.myworkdayjobs.com/wday/cxs/nea/ExternalCareers/jobs
-      # with plain Python requests (the adapter default transport)
-      # returned 200 with parseable postings — unlike Intel's wd1
-      # tenant, NEA's does not fingerprint the HTTP client, so no
-      # use_curl needed. "Data Engineer" search returned total 1
-      # (Senior Information Security Analyst, req 2026-00013, dropped
-      # by the title filter). The board is small (~7-15 postings).
+      # use_curl: NEA's wd1 tenant fingerprints the HTTP client like
+      # Intel's. A single 2026-12-12 test with plain Python requests
+      # returned 200, but Dec 15-27 scraper runs failed 6 of 13 days
+      # with 429s through all retries. Verified 2026-12-27 from the
+      # mcp container via the de-lab proxy, identical URL/headers/
+      # payload: plain requests -> 429 block page, curl_cffi Chrome
+      # impersonation 30s later -> 200 with real postings. Routes
+      # this tenant through curl_cffi instead of requests.
+      # search_text widened "Data Engineer" -> "Engineer" 2026-12-27:
+      # the board is small (~13 postings) and "Data Engineer" returned
+      # total 1; fetch more of the board, title filter unchanged.
       tenant: "nea"
       host: "wd1"
       site: "ExternalCareers"
+      use_curl: true
     comment: >-
       LIVE (2026-12-12): watching for the upcoming NEA 2-year contract
       engineering role Omkar was referred for on 2026-12-12 (not yet
