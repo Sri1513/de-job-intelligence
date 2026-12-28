@@ -71,6 +71,19 @@ class Settings(BaseSettings):
     # stays URL-safe for the reader pool connection string.
     MCP_DASHBOARD_READER_PASSWORD: str = ""
 
+    # Slim ops MCP surface (POST /mcp/ops, src/protocols/ops_mcp.py --
+    # Day 3 of the job-application orchestration). OPS_MCP_TOKEN is the
+    # browser agent's dedicated bearer token, accepted ONLY on that
+    # path; empty = the ops door answers 503 (fail-closed).
+    # OPS_APP_PASSWORD is the ops_app_user role password created by
+    # migrations/014 (already in the VM .env under this name).
+    # OPS_PROFILE_PATH points at the canonical profile brief, personal
+    # data that lives OUTSIDE git (private/, gitignored, mode 600 on
+    # the VM) and is served only to ops-authenticated callers.
+    OPS_MCP_TOKEN: str = ""
+    OPS_APP_PASSWORD: str = ""
+    OPS_PROFILE_PATH: str = "private/profile_brief.md"
+
     # Public base URL of the MCP server, used for OAuth 2.1 discovery
     # metadata (RFC 8414 / RFC 9728) and redirect construction.
     MCP_PUBLIC_URL: str = "https://mcp.sriomkar.com"

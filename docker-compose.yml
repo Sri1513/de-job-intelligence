@@ -54,6 +54,10 @@ services:
       - ./data/oauth:/app/data/oauth
       - ./logs:/app/logs
       - ./config:/app/config
+      # Canonical profile brief for /mcp/ops config sync: personal
+      # data, gitignored, read-only into the container. The host dir
+      # must exist before deploy (private/profile_brief.md, mode 600).
+      - ./private:/app/private:ro
       # Antigravity CLI for follow-up DAG drafting (host install + auth;
       # binary ro, auth/state dirs rw for token refresh)
       - /home/ubuntu/.local/bin/agy:/usr/local/bin/agy:ro

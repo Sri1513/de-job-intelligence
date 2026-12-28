@@ -37,6 +37,7 @@ from src.protocols.dispatcher import dispatch_tool_call
 from src.protocols.guard import MCPGuardMiddleware
 from src.protocols.oauth import oauth_routes
 from src.protocols.ollama_proxy import ollama_proxy
+from src.protocols.ops_mcp import OPS_MCP_PATH, handle_ops_rpc
 from src.protocols.schemas import MCP_TOOLS
 from src.protocols.scopes import InsufficientScopeError, scopes_for_request
 from src.protocols.validation import ToolArgumentError
@@ -508,6 +509,12 @@ routes = [
     # from bearer auth by exact path in auth.py -- safe only because its
     # handler queries exclusively through the mcp_dashboard_reader pool.
     Route(PUBLIC_MCP_PATH, handle_public_rpc, methods=["POST"]),
+    # Slim private ops MCP surface (six batch tools for the browser
+    # agent). NOT exempt from bearer auth: BearerAuthMiddleware
+    # accepts the dedicated OPS_MCP_TOKEN only on this path, and the
+    # handler fails closed when it is unset. Queries run exclusively
+    # through the ops_app_user pool (private ops schema only).
+    Route(OPS_MCP_PATH, handle_ops_rpc, methods=["POST"]),
     # Bearer-token proxy in front of the Windows Ollama (Sprint 2,
     # Batch 6). NOT exempt from bearer auth: BearerAuthMiddleware
     # requires a valid token, and the handler additionally requires the
