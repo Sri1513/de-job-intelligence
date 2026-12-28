@@ -14,6 +14,7 @@ DATABASE_URL = (
 
 _pool: ConnectionPool | None = None
 _reader_pool: ConnectionPool | None = None
+_ops_pool: ConnectionPool | None = None
 
 
 def get_pool() -> ConnectionPool:
@@ -50,6 +51,35 @@ def get_reader_pool() -> ConnectionPool:
             conninfo=conninfo, min_size=1, max_size=4, open=True
         )
     return _reader_pool
+
+
+def get_ops_pool() -> ConnectionPool:
+    """Read/write pool for the slim ops MCP surface (src/protocols/ops_mcp).
+
+    Connects as ops_app_user (migration 014), which holds rights on
+    the private `ops` schema only -- no scout access, so the ops
+    token cannot reach public tables, and the public roles cannot
+    reach ops. Password from OPS_APP_PASSWORD in .env, never logged
+    or committed; hex-generated so it stays URL-safe. max_size stays
+    below the role's CONNECTION LIMIT 10. Fail-closed: raises instead
+    of returning a pool when the password is not configured.
+    """
+    global _ops_pool
+    if _ops_pool is None:
+        password = settings.OPS_APP_PASSWORD
+        if not password:
+            raise RuntimeError(
+                "OPS_APP_PASSWORD is not set. The ops MCP route "
+                "refuses to serve data without it."
+            )
+        conninfo = (
+            f"postgresql://ops_app_user:{password}@"
+            f"{settings.DB_HOST}:{settings.DB_PORT}/{settings.DB_NAME}"
+        )
+        _ops_pool = ConnectionPool(
+            conninfo=conninfo, min_size=1, max_size=4, open=True
+        )
+    return _ops_pool
 
 
 @contextmanager

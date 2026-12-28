@@ -84,6 +84,20 @@ class BearerAuthMiddleware:
             return None
         if hmac.compare_digest(credential.encode("utf-8"), self._token):
             return ALL_SCOPES, None
+        # Slim ops door (src/protocols/ops_mcp.py): the dedicated
+        # OPS_MCP_TOKEN is accepted ONLY on POST /mcp/ops, grants no
+        # legacy scopes, and is flagged on the ASGI scope so the ops
+        # handler can tell it apart from OAuth callers. Everywhere
+        # else it is an unknown credential.
+        if scope.get("path") == "/mcp/ops" and scope.get("method") == "POST":
+            from src.core.config import settings
+
+            ops_token = (settings.OPS_MCP_TOKEN or "").encode("utf-8")
+            if ops_token and hmac.compare_digest(
+                credential.encode("utf-8"), ops_token
+            ):
+                scope["ops_token"] = True
+                return frozenset(), "ops-agent"
         # OAuth 2.1 access token issued by our own authorization server.
         # Fail closed on iss/aud: if MCP_PUBLIC_URL is unset, reject OAuth tokens.
         from src.core.config import settings

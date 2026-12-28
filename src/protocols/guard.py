@@ -51,8 +51,8 @@ from src.protocols.audit import log_guard_rejection, new_correlation_id
 
 logger = logging.getLogger("de-job-intelligence.guard")
 
-_RPC_PATHS = frozenset({"/", "/rpc", "/mcp"})
-_ORIGIN_CHECKED_PATHS = frozenset({"/", "/rpc", "/mcp", "/public/mcp"})
+_RPC_PATHS = frozenset({"/", "/rpc", "/mcp", "/mcp/ops"})
+_ORIGIN_CHECKED_PATHS = frozenset({"/", "/rpc", "/mcp", "/mcp/ops", "/public/mcp"})
 _RATE_WINDOW_SECONDS = 60.0
 
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]", "::1"})
