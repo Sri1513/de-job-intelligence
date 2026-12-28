@@ -6,9 +6,52 @@ on:
   pull_request:
     branches: [ main, master ]
 
+# Cancel superseded PR runs when new commits land; push-to-main runs
+# (which deploy) are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    name: Detect change type
+    runs-on: ubuntu-latest
+    outputs:
+      heavy: ${{ steps.detect.outputs.heavy }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed files
+        id: detect
+        run: |
+          # Push to main always runs the full suite (it deploys).
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "heavy=true" >> "$GITHUB_OUTPUT"
+            echo "Push event: full suite."
+            exit 0
+          fi
+          files=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD")
+          echo "Changed files:"
+          echo "$files"
+          # Light = SQL migrations, docs, markdown only. Anything else
+          # (src/, tests/, config, deps, workflows, ...) is heavy.
+          heavy=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            case "$f" in
+              migrations/*|docs/*|*.md) ;;
+              *) heavy=true ;;
+            esac
+          done <<< "$files"
+          echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
+          echo "heavy=$heavy"
+
   test:
     name: Run Linters & Test Suite
+    needs: changes
     runs-on: ubuntu-latest
 
     env:
@@ -24,13 +67,41 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      - name: Light-change sanity check (migrations/docs only)
+        if: needs.changes.outputs.heavy != 'true'
+        run: |
+          echo "Light change set: skipping torch install, pytest, and eval gate."
+          python3 - <<'PYEOF'
+          import pathlib, sys
+          bad = []
+          for f in sorted(pathlib.Path("migrations").glob("*.sql")):
+              data = f.read_bytes()
+              if not data.strip() or b"\x00" in data:
+                  bad.append(str(f))
+          if bad:
+              print("Empty/corrupt migration files:", bad)
+              sys.exit(1)
+          print("Migration files present and non-empty: OK")
+          PYEOF
+
       - name: Set up Python 3.12
+        if: needs.changes.outputs.heavy == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
 
+      - name: Cache pip downloads (incl. torch CPU wheel)
+        if: needs.changes.outputs.heavy == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py312-${{ hashFiles('requirements.txt', 'pyproject.toml') }}-torch2.15.0cpu
+          restore-keys: |
+            pip-${{ runner.os }}-py312-
+
       - name: Install Dependencies
+        if: needs.changes.outputs.heavy == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install torch==2.15.0+cpu --index-url https://download.pytorch.org/whl/cpu
@@ -38,14 +109,17 @@ jobs:
           pip install -c requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu -e ".[dev]"
 
       - name: Run Linters (Ruff)
+        if: needs.changes.outputs.heavy == 'true'
         run: |
           ruff check .
 
-      - name: Run Test Suite (Pytest)
+      - name: Run Test Suite (Pytest, parallel)
+        if: needs.changes.outputs.heavy == 'true'
         run: |
-          pytest tests/ -v
+          pytest tests/ -q -n auto --dist loadfile
 
       - name: Eval gate (golden suite + RAGAS, fail below 0.85)
+        if: needs.changes.outputs.heavy == 'true'
         env:
           RAGAS_JUDGE: gemini
         run: |
