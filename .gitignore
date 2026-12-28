@@ -57,3 +57,7 @@ dbt/dbt_packages/
 dbt/logs/
 dbt/profiles.yml
 # profiles.yml.example IS committed (template, no secrets)
+
+# Canonical profile is private (personal details) — lives on VM private/, never in public repo
+config/profile_brief.md
+private/
