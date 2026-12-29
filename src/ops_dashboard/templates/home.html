@@ -4,14 +4,14 @@
 {% include "_jobs_table.html" %}
 <div class="flex flex-wrap gap-2 mt-6 text-xs text-slate-400">
   {% for status, n in kpi.funnel %}
-  <span class="bg-slate-900/70 border border-slate-800 rounded-lg px-2.5 py-1.5"><span class="font-bold text-emerald-400">{{ n }}</span> {{ status }}</span>
+  <span class="dj-glass-tile border border-slate-800 rounded-lg px-2.5 py-1.5"><span class="font-bold text-emerald-400">{{ n }}</span> {{ status }}</span>
   {% endfor %}
-  <span class="bg-slate-900/70 border border-emerald-800 rounded-lg px-2.5 py-1.5"><span class="font-bold">{{ kpi.submitted_today }}</span> submitted {{ "total" if selected_date == "all" else "that day" }} (ET)</span>
-  <a href="/needs-human" class="bg-slate-900/70 border border-amber-800 rounded-lg px-2.5 py-1.5"><span class="font-bold text-amber-400">{{ kpi.needs_human }}</span> needs human →</a>
+  <span class="dj-glass-tile border border-emerald-800 rounded-lg px-2.5 py-1.5"><span class="font-bold">{{ kpi.submitted_today }}</span> submitted {{ "total" if selected_date == "all" else "that day" }} (ET)</span>
+  <a href="/needs-human" class="dj-glass-tile border border-amber-800 rounded-lg px-2.5 py-1.5"><span class="font-bold text-amber-400">{{ kpi.needs_human }}</span> needs human →</a>
 </div>
 <h2 class="text-lg font-semibold mt-8 mb-2">Interview yield per channel</h2>
 <p class="text-sm text-slate-400 mb-3">Priority metric: interviews per submitted application, by source. Low-yield channels get dropped even if easy.</p>
-<table class="w-full text-sm bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden">
+<table class="w-full text-sm dj-glass-tile border border-slate-800 rounded-xl overflow-hidden">
 <tr class="text-left text-slate-400 border-b border-slate-800">
 <th class="p-2.5">Channel</th><th class="p-2.5">Total</th><th class="p-2.5">Submitted</th>
 <th class="p-2.5">Replied</th><th class="p-2.5">Reply %</th>
