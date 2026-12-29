@@ -181,14 +181,18 @@
   <a class="hover:text-emerald-300" href="/needs-human">Needs Human</a>
   <a class="hover:text-emerald-300" href="/agents">Agents</a>
   <div class="ml-auto flex flex-wrap gap-4 items-center">
-                  <button type="button" id="glass-studio-btn" onclick="openAppearanceModal()" class="px-4 py-2 rounded-lg font-semibold text-sm transition-colors bg-slate-800 text-slate-200 border border-slate-700 hover:text-white hover:border-emerald-500/60 flex items-center gap-2 dj-glass-tile" title="Customize macOS Glass &amp; Wallpaper Gallery">
-                    🎨 Glass &amp; Wallpaper
-                </button>
   <form method="post" action="/logout"><button class="text-slate-300 hover:text-white">Log out</button></form>
   <span id="ops-logo" class="font-bold text-emerald-400">🔒 Ops</span>
   </div>
 </nav>
-<main class="p-6 max-w-[1400px] mx-auto">{% block body %}{% endblock %}</main>
+<main class="p-6 max-w-[1400px] mx-auto">
+  <!-- Glass & Wallpaper: right side, below the nav line, beside the page heading -->
+  <div class="float-right ml-4 mb-2">
+                  <button type="button" id="glass-studio-btn" onclick="openAppearanceModal()" class="px-4 py-2 rounded-lg font-semibold text-sm transition-colors bg-slate-800 text-slate-200 border border-slate-700 hover:text-white hover:border-emerald-500/60 flex items-center gap-2 dj-glass-tile" title="Customize macOS Glass &amp; Wallpaper Gallery">
+                    🎨 Glass &amp; Wallpaper
+                </button>
+  </div>
+{% block body %}{% endblock %}</main>
 </div>
     <!-- 🎨 macOS Glass & Orientation-Aware Wallpaper Studio Modal -->
     <div id="appearance-modal" class="fixed inset-0 bg-black/65 backdrop-blur-md hidden items-center justify-center p-4 z-50" onclick="if (event.target === this) closeAppearanceModal()">

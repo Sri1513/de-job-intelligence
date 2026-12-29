@@ -375,10 +375,14 @@ def test_glass_studio_copied_from_jobs(client):
         assert marker in r.text, marker
     for mode in ("foggy", "clear", "frosted", "solid"):
         assert f'data-glass-option="{mode}"' in r.text
-    # logo sits top-right: after Appearance + Log out, in an ml-auto group
+    # logo sits top-right corner of the nav, after Log out, in an ml-auto group
     assert 'class="ml-auto flex' in r.text
-    assert r.text.index("glass-studio-btn") < r.text.index("Log out") \
-        < r.text.index('id="ops-logo"')
+    assert r.text.index("Log out") < r.text.index('id="ops-logo"')
+    # Glass & Wallpaper button moved down: below the nav, floated right
+    # beside the page heading (e.g. "LinkedIn feed posts")
+    assert r.text.index('id="ops-logo"') < r.text.index("</nav>") \
+        < r.text.index("glass-studio-btn")
+    assert 'class="float-right ml-4 mb-2"' in r.text
 
 
 def test_backgrounds_gallery_and_upload_auth(client):
