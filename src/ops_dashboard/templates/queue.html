@@ -2,29 +2,6 @@
 {% block title %}{{ "Formal jobs" if kind == "jobs" else "Feed posts" }}{% endblock %}
 {% block body %}
 <h1 class="text-2xl font-bold mb-4">{{ "Formal job postings" if kind == "jobs" else "LinkedIn feed posts" }}</h1>
-<form method="get" class="mb-4 flex gap-2 items-center text-sm">
-  <label class="text-slate-400">Status</label>
-  <select name="status" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2">
-    <option value="">all</option>
-    {% for s in statuses %}<option value="{{ s }}" {% if s == status %}selected{% endif %}>{{ s }}</option>{% endfor %}
-  </select>
-  <button class="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg font-semibold">Filter</button>
-</form>
-<table class="w-full text-sm bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden">
-<tr class="text-left text-slate-400 border-b border-slate-800">
-<th class="p-3">Role</th><th class="p-3">Company</th><th class="p-3">Location</th>
-<th class="p-3">Status</th><th class="p-3">Match</th><th class="p-3">Posted</th>
-<th class="p-3">{{ "Applicants" if kind == "jobs" else "Author" }}</th>
-<th class="p-3">Recruiter email</th></tr>
-{% for r in rows %}
-<tr class="border-b border-slate-800/60 hover:bg-slate-900">
-<td class="p-3"><a class="text-emerald-300 hover:underline" href="/applications/{{ r.application_id }}">{{ r.title or "—" }}</a></td>
-<td class="p-3">{{ r.company or "—" }}</td>
-<td class="p-3">{{ r.location_raw or "—" }}</td>
-<td class="p-3">{{ r.status }}{% if r.needs_human_reason %} <span class="text-amber-400">({{ r.needs_human_reason }})</span>{% endif %}</td>
-<td class="p-3">{{ r.skill_match_score if r.skill_match_score is not none else "—" }}</td>
-<td class="p-3">{{ r.effective_posted_at or "—" }}</td>
-<td class="p-3">{{ (r.applicant_count if r.applicant_count is not none else "—") if kind == "jobs" else (r.author_name or "—") }}</td>
-<td class="p-3">{% set email = r.recruiter_email if kind == "jobs" else r.contact_email %}{{ email or "—" }}</td></tr>
-{% else %}<tr><td class="p-3 text-slate-400" colspan="8">Nothing here yet.</td></tr>{% endfor %}
-</table>{% endblock %}
+{% include "_date_filter.html" %}
+{% include "_jobs_table.html" %}
+{% endblock %}

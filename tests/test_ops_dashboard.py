@@ -133,8 +133,9 @@ def test_fail_closed_without_token(client, monkeypatch):
 def test_login_cookie_flow(client):
     c, pool = client
     pool.script = [("GROUP BY status", []),
-                   ("submitted_at >=", {"n": 0}),
-                   ("GROUP BY source_snapshot", [])]
+                   ("AS n FROM ops.applications WHERE submitted_at", {"n": 0}),
+                   ("GROUP BY source_snapshot", []),
+                   ("ops.job_postings", [])]
     assert c.post("/login", data={"token": "wrong"}).status_code == 401
     r = c.post("/login", data={"token": TOKEN})
     assert r.status_code == 303
@@ -151,7 +152,7 @@ def test_kpi_funnel_and_channel_yield(client):
             {"status": "interviewing", "n": 1},
             {"status": "needs_human", "n": 2},
         ]),
-        ("submitted_at >=", {"n": 3}),
+        ("AS n FROM ops.applications WHERE submitted_at", {"n": 3}),
         ("GROUP BY source_snapshot", [
             {"channel": "linkedin_feed", "total": 6, "submitted": 4,
              "replied": 2, "interviewing": 1},
@@ -180,9 +181,15 @@ def test_split_queues_hit_separate_tables(client):
         "effective_posted_at": None, "applicant_count": 5,
         "recruiter_email": "recruiter@example.com",
         "apply_url": "https://example.com/apply", "source": "linkedin_job",
+        "match_extra": None, "employment_type": "Full-time",
+        "salary_min": None, "salary_max": None, "salary_period": None,
+        "scraped_at": None, "known_sponsorship": "no",
+        "blocked_until": None, "block_reason": "no H-1B",
     }])]
-    r = c.get("/queue/jobs?status=gated", headers=AUTH)
+    r = c.get("/queue/jobs?status=gated&date=all", headers=AUTH)
     assert r.status_code == 200 and "Example Corp" in r.text
+    assert "80%" in r.text and "No sponsorship" in r.text
+    assert "Posted: —" in r.text
     sql, params = pool.calls[-1]
     assert "ops.linkedin_feed_posts" not in sql
     assert params == ("gated",)
@@ -195,11 +202,15 @@ def test_split_queues_hit_separate_tables(client):
         "location_raw": "Remote", "author_name": "A Recruiter",
         "author_headline": "Hiring", "contact_email": None,
         "has_email": False, "post_url": "https://example.com/p/1",
-        "effective_posted_at": None, "engagement_likes": 3,
+        "effective_posted_at": None, "scraped_at": None,
+        "match_extra": "72", "known_sponsorship": "yes",
+        "blocked_until": None, "block_reason": None,
+        "engagement_likes": 3,
         "engagement_comments": 1,
     }])]
-    r = c.get("/queue/feed", headers=AUTH)
+    r = c.get("/queue/feed?date=all", headers=AUTH)
     assert r.status_code == 200 and "A Recruiter" in r.text
+    assert "72%" in r.text and "Sponsors" in r.text
     assert "ops.job_postings" not in pool.calls[-1][0]
 
 
@@ -281,3 +292,22 @@ def test_artifact_download_hash_verified(client, monkeypatch, tmp_path):
         "storage_uri": f"{ART_ID}.pdf", "sha256": "0" * 64,
     })]
     assert c.get(f"/artifacts/{ART_ID}", headers=AUTH).status_code == 409
+
+
+def test_date_first_default_and_picker(client):
+    c, pool = client
+    pool.script = [("ops.job_postings", [])]
+    r = c.get("/queue/jobs", headers=AUTH)
+    assert r.status_code == 200
+    sql, params = pool.calls[-1]
+    assert "j.scraped_at AT TIME ZONE" in sql
+    assert len(params) == 1  # today (ET), no status
+    assert 'type="date"' in r.text and "All dates" in r.text
+
+    pool.script = [("GROUP BY status", []),
+                   ("AS n FROM ops.applications WHERE submitted_at", {"n": 0}),
+                   ("GROUP BY source_snapshot", []),
+                   ("ops.job_postings", [])]
+    r = c.get("/?date=2026-12-28", headers=AUTH)
+    assert r.status_code == 200 and "2026-12-28" in r.text
+    assert "Formal jobs" in r.text  # table main, funnel strip below

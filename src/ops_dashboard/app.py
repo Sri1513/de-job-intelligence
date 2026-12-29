@@ -25,7 +25,9 @@ import hashlib
 import hmac
 import json
 import logging
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from psycopg.rows import dict_row
 from starlette.applications import Starlette
@@ -158,17 +160,43 @@ def _query_one(sql: str, params: tuple = ()) -> dict | None:
 
 
 # --------------------------------------------------------------- queries
-def kpi_data() -> dict:
+ET = ZoneInfo("America/New_York")
+
+
+def parse_on_date(value: str | None) -> date | None:
+    """Date-first filter: default today (ET); 'all' = no filter."""
+    if value == "all":
+        return None
+    if value:
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+    return datetime.now(ET).date()
+
+
+def _date_clause(column: str, on_date: date | None) -> tuple[str, tuple]:
+    if on_date is None:
+        return "", ()
+    return (f"({column} AT TIME ZONE 'America/New_York')::date = %s",
+            (on_date,))
+
+
+def kpi_data(on_date: date | None = None) -> dict:
+    clause, params = _date_clause("created_at", on_date)
+    where = f"WHERE {clause} " if clause else ""
     counts = {
         r["status"]: r["n"]
         for r in _query(
-            "SELECT status, count(*) AS n FROM ops.applications GROUP BY status"
+            "SELECT status, count(*) AS n FROM ops.applications "
+            + where + "GROUP BY status", params
         )
     }
+    sub_clause, sub_params = _date_clause("submitted_at", on_date)
     today = _query_one(
         "SELECT count(*) AS n FROM ops.applications "
-        "WHERE submitted_at >= (now() AT TIME ZONE 'America/New_York')::date "
-        "AT TIME ZONE 'America/New_York'"
+        "WHERE submitted_at IS NOT NULL"
+        + (f" AND {sub_clause}" if sub_clause else ""), sub_params
     )
     # Interview yield per channel: Omkar's priority metric.
     channels = _query(
@@ -176,8 +204,9 @@ def kpi_data() -> dict:
         "count(*) FILTER (WHERE submitted_at IS NOT NULL) AS submitted, "
         "count(*) FILTER (WHERE status IN ('replied','interviewing')) AS replied, "
         "count(*) FILTER (WHERE status = 'interviewing') AS interviewing "
-        "FROM ops.applications GROUP BY source_snapshot "
-        "ORDER BY submitted DESC, total DESC"
+        "FROM ops.applications " + where +
+        "GROUP BY source_snapshot ORDER BY submitted DESC, total DESC",
+        params,
     )
     for c in channels:
         base = c["submitted"] or 0
@@ -191,43 +220,65 @@ def kpi_data() -> dict:
         "submitted_today": (today or {}).get("n", 0),
         "needs_human": counts.get("needs_human", 0),
         "channels": channels,
+        "selected_date": on_date.isoformat() if on_date else "all",
     }
 
 
-def queue_jobs(status: str | None) -> list[dict]:
+def queue_jobs(status: str | None, on_date: date | None = None) -> list[dict]:
     sql = (
         "SELECT a.id AS application_id, a.status, a.skill_match_score, "
+        "a.extra->>'match_score' AS match_extra, "
         "a.priority_score, a.submitted_at, a.needs_human_reason, "
         "j.title, j.company, j.location_raw, j.workplace_type, "
-        "j.effective_posted_at, j.applicant_count, j.recruiter_email, "
-        "j.apply_url, j.source "
+        "j.employment_type, j.salary_min, j.salary_max, j.salary_period, "
+        "j.effective_posted_at, j.scraped_at, j.applicant_count, "
+        "j.recruiter_email, j.apply_url, j.source, "
+        "cp.known_sponsorship, cp.blocked_until, cp.block_reason "
         "FROM ops.applications a JOIN ops.job_postings j "
         "ON j.id = a.job_posting_id "
+        "LEFT JOIN ops.company_policies cp "
+        "ON cp.company_normalized = a.company_normalized "
     )
-    params: tuple = ()
+    conditions, params = [], ()
     if status:
-        sql += "WHERE a.status = %s "
-        params = (status,)
+        conditions.append("a.status = %s")
+        params += (status,)
+    clause, date_params = _date_clause("j.scraped_at", on_date)
+    if clause:
+        conditions.append(clause)
+        params += date_params
+    if conditions:
+        sql += "WHERE " + " AND ".join(conditions) + " "
     sql += "ORDER BY j.effective_posted_at DESC NULLS LAST, a.created_at DESC LIMIT 200"
     return _query(sql, params)
 
 
-def queue_feed(status: str | None) -> list[dict]:
+def queue_feed(status: str | None, on_date: date | None = None) -> list[dict]:
     sql = (
         "SELECT a.id AS application_id, a.status, a.skill_match_score, "
+        "a.extra->>'match_score' AS match_extra, "
         "a.priority_score, a.submitted_at, a.needs_human_reason, "
         "f.extracted_title AS title, f.extracted_company AS company, "
         "f.extracted_location AS location_raw, f.author_name, "
         "f.author_headline, f.contact_email, f.has_email, f.post_url, "
-        "f.posted_at AS effective_posted_at, f.engagement_likes, "
-        "f.engagement_comments "
+        "f.posted_at AS effective_posted_at, f.scraped_at, "
+        "f.engagement_likes, f.engagement_comments, "
+        "cp.known_sponsorship, cp.blocked_until, cp.block_reason "
         "FROM ops.applications a JOIN ops.linkedin_feed_posts f "
         "ON f.id = a.feed_post_id "
+        "LEFT JOIN ops.company_policies cp "
+        "ON cp.company_normalized = a.company_normalized "
     )
-    params: tuple = ()
+    conditions, params = [], ()
     if status:
-        sql += "WHERE a.status = %s "
-        params = (status,)
+        conditions.append("a.status = %s")
+        params += (status,)
+    clause, date_params = _date_clause("f.scraped_at", on_date)
+    if clause:
+        conditions.append(clause)
+        params += date_params
+    if conditions:
+        sql += "WHERE " + " AND ".join(conditions) + " "
     sql += "ORDER BY f.posted_at DESC NULLS LAST, a.created_at DESC LIMIT 200"
     return _query(sql, params)
 
@@ -323,13 +374,19 @@ def agent_health() -> dict:
 
 # ---------------------------------------------------------------- pages
 async def home(request: Request) -> HTMLResponse:
+    on_date = parse_on_date(request.query_params.get("date"))
     return templates.TemplateResponse(
-        request, "home.html", {"kpi": kpi_data()}
+        request, "home.html",
+        {"kpi": kpi_data(on_date), "rows": queue_jobs(None, on_date),
+         "kind": "jobs",
+         "selected_date": on_date.isoformat() if on_date else "all"},
     )
 
 
 async def api_kpi(request: Request) -> JSONResponse:
-    return JSONResponse(json.loads(json.dumps(kpi_data(), default=str)))
+    on_date = parse_on_date(request.query_params.get("date"))
+    return JSONResponse(
+        json.loads(json.dumps(kpi_data(on_date), default=str)))
 
 
 async def queue_page(request: Request) -> HTMLResponse:
@@ -337,11 +394,14 @@ async def queue_page(request: Request) -> HTMLResponse:
     status = request.query_params.get("status") or None
     if status and status not in ALL_STATUSES:
         status = None
-    rows = queue_jobs(status) if kind == "jobs" else queue_feed(status)
+    on_date = parse_on_date(request.query_params.get("date"))
+    rows = (queue_jobs(status, on_date) if kind == "jobs"
+            else queue_feed(status, on_date))
     return templates.TemplateResponse(
         request, "queue.html",
         {"kind": kind, "rows": rows, "status": status,
-         "statuses": ALL_STATUSES},
+         "statuses": ALL_STATUSES,
+         "selected_date": on_date.isoformat() if on_date else "all"},
     )
 
 
