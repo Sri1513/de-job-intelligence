@@ -216,6 +216,7 @@ def test_split_queues_hit_separate_tables(client):
         "blocked_until": None, "block_reason": None,
         "outreach_sent_at": "2026-12-29 10:15", "outreach_status": "sent",
         "outreach_to": "recruiter@example.com",
+        "follow_up_due_at": "2026-12-29 11:15", "follow_up_count": 0,
         "engagement_likes": 3,
         "engagement_comments": 1,
         "description": "Hiring a data engineer, DM me.",
@@ -224,6 +225,8 @@ def test_split_queues_hit_separate_tables(client):
     assert r.status_code == 200 and "A Recruiter" in r.text
     assert "72%" in r.text and "Sponsors" in r.text
     assert "✉ Sent" in r.text and "✉ Emailed" in r.text
+    assert "Follow-up due" in r.text and "✅ Applied" not in r.text
+    assert "Status:" not in r.text
     assert "Hiring a data engineer, DM me." in r.text
     assert "ops.job_postings" not in pool.calls[-1][0]
 
