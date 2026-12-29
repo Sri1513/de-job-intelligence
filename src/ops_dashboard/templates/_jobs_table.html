@@ -47,7 +47,17 @@
 </td>
 <td class="p-2.5 align-top text-xs">{{ r.status }}{% if r.needs_human_reason %} <span class="text-amber-400">({{ r.needs_human_reason }})</span>{% endif %}</td>
 <td class="p-2.5 align-top text-xs">{{ (r.applicant_count if r.applicant_count is not none else "—") if kind == "jobs" else (r.author_name or "—") }}</td>
-<td class="p-2.5 align-top text-xs break-all">{% set email = r.recruiter_email if kind == "jobs" else r.contact_email %}{{ email or "—" }}</td>
+<td class="p-2.5 align-top text-xs space-y-1">
+  {% set email = r.recruiter_email if kind == "jobs" else r.contact_email %}
+  <div class="break-all">{{ email or "—" }}</div>
+  {% if r.outreach_sent_at or r.outreach_status == "sent" %}
+  <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-950/50 text-emerald-300 border border-emerald-900/60">✉ Sent{% if r.outreach_sent_at %} {{ r.outreach_sent_at.strftime("%m/%d %H:%M") if r.outreach_sent_at.strftime is defined else r.outreach_sent_at }}{% endif %}</span>
+  {% elif r.outreach_status %}
+  <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-950/50 text-amber-300 border border-amber-900/60">✉ {{ r.outreach_status }}</span>
+  {% else %}
+  <span class="text-slate-500 text-[11px]">✉ none</span>
+  {% endif %}
+</td>
 </tr>
 {% else %}
 <tr><td colspan="6" class="p-6 text-center text-slate-500">Nothing scraped for this date yet.</td></tr>

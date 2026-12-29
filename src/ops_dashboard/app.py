@@ -233,11 +233,17 @@ def queue_jobs(status: str | None, on_date: date | None = None) -> list[dict]:
         "j.employment_type, j.salary_min, j.salary_max, j.salary_period, "
         "j.effective_posted_at, j.scraped_at, j.applicant_count, "
         "j.recruiter_email, j.apply_url, j.source, "
-        "cp.known_sponsorship, cp.blocked_until, cp.block_reason "
+        "cp.known_sponsorship, cp.blocked_until, cp.block_reason, "
+        "om.outreach_sent_at, om.outreach_status, om.outreach_to "
         "FROM ops.applications a JOIN ops.job_postings j "
         "ON j.id = a.job_posting_id "
         "LEFT JOIN ops.company_policies cp "
         "ON cp.company_normalized = a.company_normalized "
+        "LEFT JOIN LATERAL (SELECT o.sent_at AS outreach_sent_at, "
+        "o.extra->>'status' AS outreach_status, o.to_address AS outreach_to "
+        "FROM ops.outreach_messages o WHERE o.application_id = a.id "
+        "AND o.direction = 'outbound' "
+        "ORDER BY o.sent_at DESC NULLS LAST LIMIT 1) om ON TRUE "
     )
     conditions, params = [], ()
     if status:
@@ -263,11 +269,17 @@ def queue_feed(status: str | None, on_date: date | None = None) -> list[dict]:
         "f.author_headline, f.contact_email, f.has_email, f.post_url, "
         "f.posted_at AS effective_posted_at, f.scraped_at, "
         "f.engagement_likes, f.engagement_comments, "
-        "cp.known_sponsorship, cp.blocked_until, cp.block_reason "
+        "cp.known_sponsorship, cp.blocked_until, cp.block_reason, "
+        "om.outreach_sent_at, om.outreach_status, om.outreach_to "
         "FROM ops.applications a JOIN ops.linkedin_feed_posts f "
         "ON f.id = a.feed_post_id "
         "LEFT JOIN ops.company_policies cp "
         "ON cp.company_normalized = a.company_normalized "
+        "LEFT JOIN LATERAL (SELECT o.sent_at AS outreach_sent_at, "
+        "o.extra->>'status' AS outreach_status, o.to_address AS outreach_to "
+        "FROM ops.outreach_messages o WHERE o.application_id = a.id "
+        "AND o.direction = 'outbound' "
+        "ORDER BY o.sent_at DESC NULLS LAST LIMIT 1) om ON TRUE "
     )
     conditions, params = [], ()
     if status:

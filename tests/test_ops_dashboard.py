@@ -185,11 +185,14 @@ def test_split_queues_hit_separate_tables(client):
         "salary_min": None, "salary_max": None, "salary_period": None,
         "scraped_at": None, "known_sponsorship": "no",
         "blocked_until": None, "block_reason": "no H-1B",
+        "outreach_sent_at": None, "outreach_status": None,
+        "outreach_to": None,
     }])]
     r = c.get("/queue/jobs?status=gated&date=all", headers=AUTH)
     assert r.status_code == 200 and "Example Corp" in r.text
     assert "80%" in r.text and "No sponsorship" in r.text
-    assert "Posted: —" in r.text
+    assert "Posted: —" in r.text and "✉ none" in r.text
+    assert "recruiter@example.com" in r.text
     sql, params = pool.calls[-1]
     assert "ops.linkedin_feed_posts" not in sql
     assert params == ("gated",)
@@ -205,12 +208,15 @@ def test_split_queues_hit_separate_tables(client):
         "effective_posted_at": None, "scraped_at": None,
         "match_extra": "72", "known_sponsorship": "yes",
         "blocked_until": None, "block_reason": None,
+        "outreach_sent_at": "2026-12-29 10:15", "outreach_status": "sent",
+        "outreach_to": "recruiter@example.com",
         "engagement_likes": 3,
         "engagement_comments": 1,
     }])]
     r = c.get("/queue/feed?date=all", headers=AUTH)
     assert r.status_code == 200 and "A Recruiter" in r.text
     assert "72%" in r.text and "Sponsors" in r.text
+    assert "✉ Sent" in r.text
     assert "ops.job_postings" not in pool.calls[-1][0]
 
 
