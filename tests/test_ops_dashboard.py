@@ -375,6 +375,10 @@ def test_glass_studio_copied_from_jobs(client):
         assert marker in r.text, marker
     for mode in ("foggy", "clear", "frosted", "solid"):
         assert f'data-glass-option="{mode}"' in r.text
+    # logo sits top-right: after Appearance + Log out, in an ml-auto group
+    assert 'class="ml-auto flex' in r.text
+    assert r.text.index("glass-studio-btn") < r.text.index("Log out") \
+        < r.text.index('id="ops-logo"')
 
 
 def test_backgrounds_gallery_and_upload_auth(client):

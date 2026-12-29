@@ -175,16 +175,18 @@
 </div>
 <div class="relative z-10">
 <nav class="border-b border-white/10 px-6 py-3 flex flex-wrap gap-4 items-center text-sm dj-glass-head">
-  <span class="font-bold text-emerald-400">🔒 Ops</span>
   <a class="hover:text-emerald-300" href="/">Today</a>
   <a class="hover:text-emerald-300" href="/queue/jobs">Formal jobs</a>
   <a class="hover:text-emerald-300" href="/queue/feed">Feed posts</a>
   <a class="hover:text-emerald-300" href="/needs-human">Needs Human</a>
   <a class="hover:text-emerald-300" href="/agents">Agents</a>
+  <div class="ml-auto flex flex-wrap gap-4 items-center">
                   <button type="button" id="glass-studio-btn" onclick="openAppearanceModal()" class="px-4 py-2 rounded-lg font-semibold text-sm transition-colors bg-slate-800 text-slate-200 border border-slate-700 hover:text-white hover:border-emerald-500/60 flex items-center gap-2 dj-glass-tile" title="Customize macOS Glass &amp; Wallpaper Gallery">
                     🎨 Glass &amp; Wallpaper
                 </button>
   <form method="post" action="/logout"><button class="text-slate-300 hover:text-white">Log out</button></form>
+  <span id="ops-logo" class="font-bold text-emerald-400">🔒 Ops</span>
+  </div>
 </nav>
 <main class="p-6 max-w-[1400px] mx-auto">{% block body %}{% endblock %}</main>
 </div>
