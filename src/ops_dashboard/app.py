@@ -34,7 +34,8 @@ from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from starlette.routing import Route
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 from src.core.config import settings
@@ -97,7 +98,10 @@ class AuthWallMiddleware(BaseHTTPMiddleware):
     form itself) and /healthz (no data, container health) pass."""
 
     async def dispatch(self, request, call_next):
-        if request.url.path in ("/login", "/healthz"):
+        # /static = public wallpaper/icon assets shared with jobs
+        # dashboard (login page wallpaper); no private data there.
+        if request.url.path in ("/login", "/healthz") or \
+                request.url.path.startswith("/static/"):
             return await call_next(request)
         if not settings.ADMIN_API_TOKEN:
             return JSONResponse(
@@ -579,6 +583,20 @@ async def artifact_download(request: Request) -> Response:
     )
 
 
+async def api_backgrounds(request: Request) -> JSONResponse:
+    """Glass Studio gallery: same built-ins + repo backgrounds as jobs."""
+    from src.dashboard.app import api_backgrounds as _jobs_backgrounds
+    return await _jobs_backgrounds(request)
+
+
+async def api_upload_background(request: Request) -> JSONResponse:
+    """Save-to-repo-gallery upload, behind the ops auth wall (session
+    cookie). Reuses jobs validation/sanitizing via the undecorated
+    handler; its bearer-token decorator is replaced by ops auth."""
+    from src.dashboard.app import api_upload_background as _jobs_upload
+    return await _jobs_upload.__wrapped__(request)
+
+
 app = Starlette(
     routes=[
         Route("/healthz", healthz),
@@ -596,6 +614,12 @@ app = Starlette(
               methods=["POST"]),
         Route("/agents", agents_page),
         Route("/artifacts/{artifact_id}", artifact_download),
+        Route("/api/backgrounds", api_backgrounds, methods=["GET"]),
+        Route("/api/backgrounds/upload", api_upload_background,
+              methods=["POST"]),
+        Mount("/static", app=StaticFiles(
+            directory=str(BASE_DIR.parent / "dashboard" / "static")),
+            name="static"),
     ],
 )
 app.add_middleware(AuthWallMiddleware)
