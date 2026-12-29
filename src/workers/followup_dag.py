@@ -170,6 +170,8 @@ def send_followup(svc, row, body, my_email):
     h = _headers(orig)
     em = EmailMessage()
     em["To"] = row["recipient_email"]
+    if row.get("cc_address"):
+        em["Cc"] = row["cc_address"]
     em["From"] = my_email
     subj = h.get("subject") or "Follow-up"
     em["Subject"] = subj if subj.lower().startswith("re:") else f"Re: {subj}"

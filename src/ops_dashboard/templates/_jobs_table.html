@@ -90,6 +90,15 @@
     <span class="dj-color-glass {{ state_colors.get(r.status, 'bg-slate-600') }} text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">{{ state_labels.get(r.status, r.status) }}</span>
     {% if r.outreach_sent_at or r.outreach_status == "sent" %}
     <span class="dj-color-glass bg-violet-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">✉ Emailed{% if r.outreach_sent_at %} {{ r.outreach_sent_at.strftime("%m/%d %H:%M") if r.outreach_sent_at.strftime is defined else r.outreach_sent_at }}{% endif %}</span>
+    {% if r.follow_up_sent_at or (r.follow_up_count or 0) > 0 %}
+    <span class="dj-color-glass bg-teal-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">↪ Follow-up sent{% if r.follow_up_sent_at %} {{ r.follow_up_sent_at[:16].replace("T", " ") }}{% endif %}</span>
+    {% elif r.follow_up_state == "sending" %}
+    <span class="dj-color-glass bg-amber-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">↪ Follow-up sending…</span>
+    {% elif r.follow_up_state == "failed" %}
+    <span class="dj-color-glass bg-red-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">↪ Follow-up failed</span>
+    {% elif r.follow_up_due_at %}
+    <span class="dj-color-glass bg-slate-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">↪ Follow-up due {{ r.follow_up_due_at.strftime("%m/%d %H:%M") if r.follow_up_due_at.strftime is defined else r.follow_up_due_at }}</span>
+    {% endif %}
     {% elif email %}
     <span class="dj-color-glass bg-slate-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">✉ Not emailed</span>
     {% endif %}
