@@ -83,6 +83,12 @@ class Settings(BaseSettings):
     OPS_MCP_TOKEN: str = ""
     OPS_APP_PASSWORD: str = ""
     OPS_PROFILE_PATH: str = "private/profile_brief.md"
+    # Day 4: rendered resume PDFs (private/, gitignored) served
+    # hash-verified by GET /ops/artifacts/{id}; OPS_OUTREACH_CC is
+    # the helper copy address for flagged recruiter emails. Both
+    # live only in the VM .env / filesystem, never in git.
+    OPS_ARTIFACT_DIR: str = "private/artifacts"
+    OPS_OUTREACH_CC: str = ""
 
     # Public base URL of the MCP server, used for OAuth 2.1 discovery
     # metadata (RFC 8414 / RFC 9728) and redirect construction.

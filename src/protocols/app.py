@@ -37,6 +37,7 @@ from src.protocols.dispatcher import dispatch_tool_call
 from src.protocols.guard import MCPGuardMiddleware
 from src.protocols.oauth import oauth_routes
 from src.protocols.ollama_proxy import ollama_proxy
+from src.protocols.ops_http import get_artifact, register_artifact, send_outreach
 from src.protocols.ops_mcp import OPS_MCP_PATH, handle_ops_rpc
 from src.protocols.schemas import MCP_TOOLS
 from src.protocols.scopes import InsufficientScopeError, scopes_for_request
@@ -515,6 +516,13 @@ routes = [
     # handler fails closed when it is unset. Queries run exclusively
     # through the ops_app_user pool (private ops schema only).
     Route(OPS_MCP_PATH, handle_ops_rpc, methods=["POST"]),
+    # Day 4 ops HTTP glue (ops_http.py): hash-verified resume PDF
+    # download for the browser agent (ops token or owner), artifact
+    # registration + Gmail outreach send for the owner only. No new
+    # MCP tool -- the six-tool contract above is untouched.
+    Route("/ops/artifacts/{artifact_id}", get_artifact, methods=["GET"]),
+    Route("/ops/artifacts", register_artifact, methods=["POST"]),
+    Route("/ops/outreach/send", send_outreach, methods=["POST"]),
     # Bearer-token proxy in front of the Windows Ollama (Sprint 2,
     # Batch 6). NOT exempt from bearer auth: BearerAuthMiddleware
     # requires a valid token, and the handler additionally requires the
