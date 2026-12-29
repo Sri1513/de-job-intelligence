@@ -15,6 +15,7 @@ DATABASE_URL = (
 _pool: ConnectionPool | None = None
 _reader_pool: ConnectionPool | None = None
 _ops_pool: ConnectionPool | None = None
+_ops_dashboard_pool: ConnectionPool | None = None
 
 
 def get_pool() -> ConnectionPool:
@@ -80,6 +81,35 @@ def get_ops_pool() -> ConnectionPool:
             conninfo=conninfo, min_size=1, max_size=4, open=True
         )
     return _ops_pool
+
+
+def get_ops_dashboard_pool() -> ConnectionPool:
+    """Pool for the private ops dashboard (src/ops_dashboard, Day 5).
+
+    Connects as ops_dashboard_user (migration 014): SELECT on all
+    ops tables, UPDATE on ops.applications only, plus INSERT on
+    ops.events (migration 016). No scout access, no write access
+    to postings/outreach/artifacts -- a compromised dashboard
+    cannot rewrite history. Password from OPS_DASHBOARD_PASSWORD
+    in .env, never logged or committed. max_size stays below the
+    role's CONNECTION LIMIT 5. Fail-closed when unset.
+    """
+    global _ops_dashboard_pool
+    if _ops_dashboard_pool is None:
+        password = settings.OPS_DASHBOARD_PASSWORD
+        if not password:
+            raise RuntimeError(
+                "OPS_DASHBOARD_PASSWORD is not set. The ops dashboard "
+                "refuses to serve data without it."
+            )
+        conninfo = (
+            f"postgresql://ops_dashboard_user:{password}@"
+            f"{settings.DB_HOST}:{settings.DB_PORT}/{settings.DB_NAME}"
+        )
+        _ops_dashboard_pool = ConnectionPool(
+            conninfo=conninfo, min_size=1, max_size=3, open=True
+        )
+    return _ops_dashboard_pool
 
 
 @contextmanager

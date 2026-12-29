@@ -1,0 +1,283 @@
+"""Private ops dashboard (src/ops_dashboard, Day 5).
+
+Boundary first: login wall on every route incl. APIs, fail-closed
+without ADMIN_API_TOKEN, DB only via ops_dashboard_user pool
+(source guardrail). Then KPI/channel-yield shape, split queues,
+Needs Human transitions + event, detail assembly. Mocked DB,
+example.com fixtures only.
+"""
+import hashlib
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+
+from src.ops_dashboard import app as ops_dash
+
+TOKEN = "test-owner-token"
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+APP_ID = "11111111-1111-1111-1111-111111111111"
+ART_ID = "22222222-2222-2222-2222-222222222222"
+
+
+class FakeCursor:
+    def __init__(self, pool):
+        self._pool = pool
+        self._row = None
+        self._rows = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def execute(self, sql, params=None):
+        self._pool.calls.append((sql, params))
+        self._row, self._rows = None, []
+        for needle, response in self._pool.script:
+            if needle in sql:
+                if callable(response):
+                    response = response(sql, params)
+                if isinstance(response, list):
+                    self._rows = response
+                    self._row = response[0] if response else None
+                else:
+                    self._row = response
+                break
+
+    def fetchone(self):
+        return self._row
+
+    def fetchall(self):
+        return self._rows if self._rows else (
+            [self._row] if self._row else []
+        )
+
+
+class FakeConn:
+    def __init__(self, pool):
+        self._pool = pool
+        self.committed = False
+        self.row_factory = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def cursor(self):
+        return FakeCursor(self._pool)
+
+    def commit(self):
+        self.committed = True
+
+
+class FakePool:
+    def __init__(self, script=None):
+        self.calls = []
+        self.script = script or []
+        self.conn = FakeConn(self)
+
+    @contextmanager
+    def connection(self):
+        yield self.conn
+
+
+@pytest.fixture()
+def client(monkeypatch):
+    pool = FakePool()
+    monkeypatch.setattr(ops_dash, "get_ops_dashboard_pool", lambda: pool)
+    monkeypatch.setattr(ops_dash.settings, "ADMIN_API_TOKEN", TOKEN)
+    return TestClient(ops_dash.app, follow_redirects=False), pool
+
+
+def test_module_never_touches_other_pools():
+    source = Path(ops_dash.__file__).read_text(encoding="utf-8")
+    assert "get_ops_dashboard_pool" in source
+    assert "get_ops_pool(" not in source
+    assert "get_reader_pool" not in source.replace(
+        "never import the shared write pool or the public reader pool", ""
+    )
+    assert "get_pool(" not in source
+
+
+@pytest.mark.parametrize("path", [
+    "/", "/queue/jobs", "/queue/feed", "/needs-human",
+    f"/applications/{APP_ID}", "/agents", f"/artifacts/{ART_ID}",
+])
+def test_pages_redirect_to_login_unauthenticated(client, path):
+    c, _ = client
+    r = c.get(path)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/login"
+
+
+def test_api_and_posts_401_unauthenticated(client):
+    c, _ = client
+    assert c.get("/api/kpi").status_code == 401
+    assert c.post(f"/needs-human/{APP_ID}/approve").status_code == 401
+    assert c.post("/logout").status_code == 401
+
+
+def test_fail_closed_without_token(client, monkeypatch):
+    c, _ = client
+    monkeypatch.setattr(ops_dash.settings, "ADMIN_API_TOKEN", "")
+    assert c.get("/", headers=AUTH).status_code == 503
+    assert c.get("/api/kpi", headers=AUTH).status_code == 503
+    assert c.post("/login", data={"token": "anything"}).status_code == 401
+
+
+def test_login_cookie_flow(client):
+    c, pool = client
+    pool.script = [("GROUP BY status", []),
+                   ("submitted_at >=", {"n": 0}),
+                   ("GROUP BY source_snapshot", [])]
+    assert c.post("/login", data={"token": "wrong"}).status_code == 401
+    r = c.post("/login", data={"token": TOKEN})
+    assert r.status_code == 303
+    assert "ops_session=" in r.headers["set-cookie"]
+    assert "HttpOnly" in r.headers["set-cookie"]
+    assert c.get("/").status_code == 200
+
+
+def test_kpi_funnel_and_channel_yield(client):
+    c, pool = client
+    pool.script = [
+        ("GROUP BY status", [
+            {"status": "scraped", "n": 10}, {"status": "submitted", "n": 4},
+            {"status": "interviewing", "n": 1},
+            {"status": "needs_human", "n": 2},
+        ]),
+        ("submitted_at >=", {"n": 3}),
+        ("GROUP BY source_snapshot", [
+            {"channel": "linkedin_feed", "total": 6, "submitted": 4,
+             "replied": 2, "interviewing": 1},
+            {"channel": "career_page", "total": 2, "submitted": 0,
+             "replied": 0, "interviewing": 0},
+        ]),
+    ]
+    body = c.get("/api/kpi", headers=AUTH).json()
+    assert dict(body["funnel"])["scraped"] == 10
+    assert body["submitted_today"] == 3
+    assert body["needs_human"] == 2
+    feed, career = body["channels"]
+    assert feed["reply_rate"] == 50.0
+    assert feed["interview_rate"] == 25.0
+    assert career["interview_rate"] is None
+
+
+def test_split_queues_hit_separate_tables(client):
+    c, pool = client
+    pool.script = [("ops.job_postings", [{
+        "application_id": APP_ID, "status": "gated",
+        "skill_match_score": 80, "priority_score": 1,
+        "submitted_at": None, "needs_human_reason": None,
+        "title": "Data Engineer", "company": "Example Corp",
+        "location_raw": "Remote", "workplace_type": "remote",
+        "effective_posted_at": None, "applicant_count": 5,
+        "recruiter_email": "recruiter@example.com",
+        "apply_url": "https://example.com/apply", "source": "linkedin_job",
+    }])]
+    r = c.get("/queue/jobs?status=gated", headers=AUTH)
+    assert r.status_code == 200 and "Example Corp" in r.text
+    sql, params = pool.calls[-1]
+    assert "ops.linkedin_feed_posts" not in sql
+    assert params == ("gated",)
+
+    pool.script = [("ops.linkedin_feed_posts", [{
+        "application_id": APP_ID, "status": "scraped",
+        "skill_match_score": None, "priority_score": None,
+        "submitted_at": None, "needs_human_reason": None,
+        "title": "Data Engineer", "company": "Example Corp",
+        "location_raw": "Remote", "author_name": "A Recruiter",
+        "author_headline": "Hiring", "contact_email": None,
+        "has_email": False, "post_url": "https://example.com/p/1",
+        "effective_posted_at": None, "engagement_likes": 3,
+        "engagement_comments": 1,
+    }])]
+    r = c.get("/queue/feed", headers=AUTH)
+    assert r.status_code == 200 and "A Recruiter" in r.text
+    assert "ops.job_postings" not in pool.calls[-1][0]
+
+
+@pytest.mark.parametrize("action,target", [
+    ("approve", "gated"), ("reject", "gated_out"), ("skip", "skipped"),
+])
+def test_needs_human_transitions_write_event(client, action, target):
+    c, pool = client
+    pool.script = [("UPDATE ops.applications",
+                    {"id": APP_ID, "status": target})]
+    r = c.post(f"/needs-human/{APP_ID}/{action}", headers=AUTH)
+    assert r.status_code == 303
+    update_sql, update_params = pool.calls[0]
+    assert "needs_human_reason = NULL" in update_sql
+    assert update_params == (action, target, APP_ID)
+    assert any("INSERT INTO ops.events" in s for s, _ in pool.calls)
+    assert pool.conn.committed
+
+
+def test_needs_human_double_tap_conflict_and_bad_action(client):
+    c, pool = client
+    pool.script = [("UPDATE ops.applications", None)]
+    assert c.post(f"/needs-human/{APP_ID}/approve",
+                  headers=AUTH).status_code == 409
+    assert c.post(f"/needs-human/{APP_ID}/explode",
+                  headers=AUTH).status_code == 404
+
+
+def test_detail_assembly(client):
+    c, pool = client
+    pool.script = [
+        ("FROM ops.applications WHERE id", {
+            "id": APP_ID, "title_snapshot": "Data Engineer",
+            "company_normalized": "example corp",
+            "source_snapshot": "linkedin_feed", "status": "submitted",
+            "needs_human_reason": None, "confirmation_ref": "CONF-1",
+            "submitted_at": None, "job_posting_id": None,
+            "feed_post_id": "33333333-3333-3333-3333-333333333333",
+            "resume_artifact_id": ART_ID,
+            "form_answers_snapshot": {"sponsorship": "yes"},
+        }),
+        ("FROM ops.linkedin_feed_posts WHERE id", {
+            "author_name": "A Recruiter", "author_headline": "Hiring",
+            "contact_email": "recruiter@example.com",
+            "post_url": "https://example.com/p/1",
+            "post_text_raw": "Hiring a data engineer",
+        }),
+        ("FROM ops.resume_artifacts", {
+            "id": ART_ID, "file_name": "Resume.pdf", "sha256": "a" * 64,
+            "file_size_bytes": 123, "page_count": 4,
+            "template_version": "v1", "rendered_at": None,
+        }),
+        ("FROM ops.outreach_messages", []),
+        ("FROM ops.events", []),
+        ("FROM ops.interviews", []),
+    ]
+    r = c.get(f"/applications/{APP_ID}", headers=AUTH)
+    assert r.status_code == 200
+    assert "CONF-1" in r.text and "Resume.pdf" in r.text
+    assert f"/artifacts/{ART_ID}" in r.text
+
+
+def test_artifact_download_hash_verified(client, monkeypatch, tmp_path):
+    c, pool = client
+    data = b"%PDF-1.4 test"
+    (tmp_path / f"{ART_ID}.pdf").write_bytes(data)
+    monkeypatch.setattr(
+        ops_dash.settings, "OPS_ARTIFACT_DIR", str(tmp_path))
+    pool.script = [("FROM ops.resume_artifacts", {
+        "id": ART_ID, "file_name": "Resume.pdf",
+        "storage_uri": f"{ART_ID}.pdf",
+        "sha256": hashlib.sha256(data).hexdigest(),
+    })]
+    r = c.get(f"/artifacts/{ART_ID}", headers=AUTH)
+    assert r.status_code == 200 and r.content == data
+
+    pool.script = [("FROM ops.resume_artifacts", {
+        "id": ART_ID, "file_name": "Resume.pdf",
+        "storage_uri": f"{ART_ID}.pdf", "sha256": "0" * 64,
+    })]
+    assert c.get(f"/artifacts/{ART_ID}", headers=AUTH).status_code == 409

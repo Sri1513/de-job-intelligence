@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% block title %}Agents{% endblock %}{% block body %}
+<h1 class="text-2xl font-bold mb-4">Agent health</h1>
+<p class="text-sm mb-4">Lease orphans (claimed, expired):
+  <span class="font-bold {% if health.lease_orphans %}text-amber-400{% else %}text-emerald-400{% endif %}">{{ health.lease_orphans }}</span></p>
+<h2 class="text-lg font-semibold mb-2">Latest run per agent</h2>
+<table class="w-full text-sm bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden mb-6">
+<tr class="text-left text-slate-400 border-b border-slate-800">
+<th class="p-3">Agent</th><th class="p-3">Type</th><th class="p-3">Status</th>
+<th class="p-3">Started</th><th class="p-3">Heartbeat</th><th class="p-3">Items ok/fail/human</th>
+<th class="p-3">Tokens in/out</th></tr>
+{% for r in health.runs %}
+<tr class="border-b border-slate-800/60"><td class="p-3">{{ r.agent }}</td>
+<td class="p-3">{{ r.run_type }}</td><td class="p-3">{{ r.status }}</td>
+<td class="p-3">{{ r.started_at }}</td><td class="p-3">{{ r.heartbeat_at }}</td>
+<td class="p-3">{{ r.items_succeeded }}/{{ r.items_failed }}/{{ r.items_needs_human }}</td>
+<td class="p-3">{{ r.input_tokens }}/{{ r.output_tokens }}</td></tr>
+{% else %}<tr><td class="p-3 text-slate-400" colspan="7">No agent runs recorded yet.</td></tr>{% endfor %}
+</table>
+<h2 class="text-lg font-semibold mb-2">Quota windows</h2>
+<table class="w-full text-sm bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden">
+<tr class="text-left text-slate-400 border-b border-slate-800">
+<th class="p-3">Pool</th><th class="p-3">Window</th><th class="p-3">Status</th>
+<th class="p-3">Tokens used</th><th class="p-3">Ends</th><th class="p-3">Expected resume</th></tr>
+{% for q in health.quotas %}
+<tr class="border-b border-slate-800/60"><td class="p-3">{{ q.pool }}</td>
+<td class="p-3">{{ q.window_type }}</td><td class="p-3">{{ q.status }}</td>
+<td class="p-3">{{ q.tokens_used }}</td><td class="p-3">{{ q.window_end }}</td>
+<td class="p-3">{{ q.expected_resume_at or "—" }}</td></tr>
+{% else %}<tr><td class="p-3 text-slate-400" colspan="6">No active quota windows.</td></tr>{% endfor %}
+</table>{% endblock %}

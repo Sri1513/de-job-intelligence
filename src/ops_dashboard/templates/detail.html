@@ -1,0 +1,63 @@
+{% extends "base.html" %}{% block title %}{{ app.title_snapshot }}{% endblock %}{% block body %}
+<h1 class="text-2xl font-bold">{{ app.title_snapshot }}</h1>
+<p class="text-slate-400 mb-6">{{ app.company_normalized }} · {{ app.source_snapshot }} ·
+  <span class="text-emerald-400 font-semibold">{{ app.status }}</span>
+  {% if app.needs_human_reason %}· <span class="text-amber-400">{{ app.needs_human_reason }}</span>{% endif %}
+  {% if app.confirmation_ref %}· confirmation {{ app.confirmation_ref }}{% endif %}
+  {% if app.submitted_at %}· submitted {{ app.submitted_at }}{% endif %}</p>
+
+{% if posting %}
+<section class="bg-slate-900/70 border border-slate-800 rounded-xl p-4 mb-4">
+<h2 class="font-semibold mb-2">Formal posting</h2>
+<p class="text-sm text-slate-300">{{ posting.company }} · {{ posting.location_raw or "" }} ·
+{{ posting.workplace_type or "" }} · applicants {{ posting.applicant_count if posting.applicant_count is not none else "—" }}
+{% if posting.recruiter_email %}· {{ posting.recruiter_email }}{% endif %}</p>
+{% if posting.apply_url %}<p class="text-sm"><a class="text-emerald-300 hover:underline" href="{{ posting.apply_url }}">Apply URL</a></p>{% endif %}
+<pre class="text-xs text-slate-400 whitespace-pre-wrap mt-3 max-h-96 overflow-auto">{{ (posting.description_clean or posting.description_raw)[:6000] }}</pre>
+</section>{% endif %}
+
+{% if feed %}
+<section class="bg-slate-900/70 border border-slate-800 rounded-xl p-4 mb-4">
+<h2 class="font-semibold mb-2">Feed post</h2>
+<p class="text-sm text-slate-300">{{ feed.author_name }}{% if feed.author_headline %} · {{ feed.author_headline }}{% endif %}
+{% if feed.contact_email %}· {{ feed.contact_email }}{% else %}· <span class="text-amber-400">no email in post</span>{% endif %}</p>
+<p class="text-sm"><a class="text-emerald-300 hover:underline" href="{{ feed.post_url }}">Original post</a></p>
+<pre class="text-xs text-slate-400 whitespace-pre-wrap mt-3 max-h-96 overflow-auto">{{ feed.post_text_raw[:6000] }}</pre>
+</section>{% endif %}
+
+{% if artifact %}
+<section class="bg-slate-900/70 border border-slate-800 rounded-xl p-4 mb-4">
+<h2 class="font-semibold mb-2">Resume artifact</h2>
+<p class="text-sm">{{ artifact.file_name }} · {{ artifact.page_count or "?" }} pages ·
+{{ artifact.file_size_bytes or "?" }} bytes · sha256 <code class="text-xs">{{ artifact.sha256[:16] }}…</code></p>
+<a class="inline-block mt-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold px-4 py-2 rounded-lg"
+   href="/artifacts/{{ artifact.id }}">Download exact PDF (hash-verified)</a>
+</section>{% endif %}
+
+{% if form_answers %}
+<section class="bg-slate-900/70 border border-slate-800 rounded-xl p-4 mb-4">
+<h2 class="font-semibold mb-2">Form answers snapshot</h2>
+<pre class="text-xs text-slate-400 whitespace-pre-wrap">{{ form_answers }}</pre></section>{% endif %}
+
+<section class="bg-slate-900/70 border border-slate-800 rounded-xl p-4 mb-4">
+<h2 class="font-semibold mb-2">Outreach</h2>
+{% for m in outreach %}
+<p class="text-sm border-b border-slate-800/60 py-2">{{ m.direction }} · {{ m.channel }} ·
+{{ m.to_address or "" }} · {{ m.subject or "" }} · sent {{ m.sent_at or "—" }}
+{% if m.reply_received_at %}· <span class="text-emerald-400">replied {{ m.reply_received_at }}</span>{% endif %}</p>
+{% else %}<p class="text-sm text-slate-400">No outreach yet.</p>{% endfor %}
+</section>
+
+{% if interviews %}
+<section class="bg-slate-900/70 border border-slate-800 rounded-xl p-4 mb-4">
+<h2 class="font-semibold mb-2">Interviews</h2>
+{% for i in interviews %}<p class="text-sm py-1">{{ i.stage }} · {{ i.scheduled_at or "unscheduled" }} {{ i.timezone or "" }} · {{ i.outcome or "pending" }}</p>{% endfor %}
+</section>{% endif %}
+
+<section class="bg-slate-900/70 border border-slate-800 rounded-xl p-4">
+<h2 class="font-semibold mb-2">Events</h2>
+{% for e in events %}
+<p class="text-sm border-b border-slate-800/60 py-2"><span class="text-slate-400">{{ e.created_at }}</span>
+· {{ e.event_type }} · {{ e.actor }}{% if e.message %} · {{ e.message }}{% endif %}</p>
+{% else %}<p class="text-sm text-slate-400">No events yet.</p>{% endfor %}
+</section>{% endblock %}

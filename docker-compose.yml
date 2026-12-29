@@ -92,6 +92,26 @@ services:
       - ./config:/app/config:ro
     restart: unless-stopped
   
+  # Day 5: private ops dashboard (ops.sriomkar.com). Separate
+  # container + ops_dashboard_user DB credentials; localhost-bound
+  # like the others, exposed only via Cloudflare Tunnel + Access
+  # (docs/ops-dashboard.md). Never merge into the public dashboard.
+  ops-dashboard:
+    build: .
+    container_name: de-job-ops-dashboard
+    command: ["sh", "-c", "uvicorn src.ops_dashboard.app:app --host 0.0.0.0 --port 5002 2>&1 | tee /app/logs/ops-dashboard.log"]
+    env_file: .env
+    ports:
+      - "127.0.0.1:5002:5002"
+    depends_on:
+      - postgres
+    volumes:
+      - ./logs:/app/logs
+      # Hash-verified resume downloads; read-only, host dir must
+      # exist before deploy (private/artifacts, mode 700).
+      - ./private/artifacts:/app/private/artifacts:ro
+    restart: unless-stopped
+
   apply-worker:
     build: .
     container_name: de-job-apply-worker

@@ -89,6 +89,13 @@ class Settings(BaseSettings):
     # live only in the VM .env / filesystem, never in git.
     OPS_ARTIFACT_DIR: str = "private/artifacts"
     OPS_OUTREACH_CC: str = ""
+    # Day 5: private ops dashboard (ops.sriomkar.com, separate
+    # container). OPS_DASHBOARD_PASSWORD is the ops_dashboard_user
+    # DB role password from migration 014 -- database credential
+    # only, never a browser login. The login wall reuses the
+    # existing owner ADMIN_API_TOKEN pattern; empty either way =
+    # fail-closed.
+    OPS_DASHBOARD_PASSWORD: str = ""
 
     # Public base URL of the MCP server, used for OAuth 2.1 discovery
     # metadata (RFC 8414 / RFC 9728) and redirect construction.

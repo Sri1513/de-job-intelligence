@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Log in — Private Ops</title>
+<script src="https://cdn.tailwindcss.com"></script></head>
+<body class="bg-slate-950 text-slate-100 font-sans min-h-screen flex items-center justify-center p-6">
+<div class="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-xl p-8">
+  <h1 class="text-xl font-bold text-emerald-400 mb-2">🔒 Private Ops</h1>
+  <p class="text-sm text-slate-400 mb-6">Owner only. Everything here is behind the login wall.</p>
+  {% if error %}<p class="text-sm text-red-400 mb-4">{{ error }}</p>{% endif %}
+  <form method="post" action="/login" class="space-y-4">
+    <input name="token" type="password" autocomplete="current-password"
+      placeholder="Owner token" autofocus
+      class="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-2 text-sm focus:outline-none focus:border-emerald-500">
+    <button class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm px-4 py-2 rounded-lg">Log in</button>
+  </form>
+</div></body></html>
