@@ -89,7 +89,14 @@ class BearerAuthMiddleware:
         # legacy scopes, and is flagged on the ASGI scope so the ops
         # handler can tell it apart from OAuth callers. Everywhere
         # else it is an unknown credential.
-        if scope.get("path") == "/mcp/ops" and scope.get("method") == "POST":
+        # Day 4: the ops token may also GET a hash-verified resume
+        # artifact (exact prefix, GET only). Registration and the
+        # Gmail send endpoint stay owner-only.
+        _ops_path = scope.get("path", "")
+        if (_ops_path == "/mcp/ops" and scope.get("method") == "POST") or (
+            _ops_path.startswith("/ops/artifacts/")
+            and scope.get("method") == "GET"
+        ):
             from src.core.config import settings
 
             ops_token = (settings.OPS_MCP_TOKEN or "").encode("utf-8")
