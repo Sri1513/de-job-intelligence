@@ -1,0 +1,456 @@
+# src/ops_dashboard/app.py
+"""Private ops dashboard -- Day 5 of the job-application orchestration.
+
+Served as its OWN container (ops-dashboard, 127.0.0.1:5002) behind
+ops.sriomkar.com + Cloudflare Access (docs/ops-dashboard.md). This
+is Omkar's eyes in place of the per-application tap: KPI funnel,
+split formal-job / feed-post queues, Needs Human inbox, application
+detail, agent health.
+
+Security boundary (the public /screenshots lesson, inverted):
+- EVERY route except /login and /healthz (no data) requires auth:
+  signed session cookie from the login form, or Bearer token for
+  API callers. Both check ADMIN_API_TOKEN, the existing owner
+  pattern from src/dashboard/app.py. Unset token = fail-closed
+  (503), never open. OPS_DASHBOARD_PASSWORD is the DB role
+  credential and is never accepted as a login.
+- DB access ONLY as ops_dashboard_user via get_ops_dashboard_pool:
+  SELECT everywhere in ops, UPDATE ops.applications, INSERT
+  ops.events (016). No scout tables, no history rewrite.
+- Resume download reuses Day 4 hash verification
+  (src.core.ops_artifacts.load_verified_artifact) over a
+  read-only private/artifacts mount.
+"""
+import hashlib
+import hmac
+import json
+import logging
+from pathlib import Path
+
+from psycopg.rows import dict_row
+from starlette.applications import Starlette
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.routing import Route
+from starlette.templating import Jinja2Templates
+
+from src.core.config import settings
+from src.core.database import get_ops_dashboard_pool
+from src.core.ops_artifacts import (
+    ArtifactMismatch,
+    ArtifactMissing,
+    load_verified_artifact,
+)
+
+logger = logging.getLogger("de-job-intelligence.ops-dashboard")
+BASE_DIR = Path(__file__).resolve().parent
+templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+
+SESSION_COOKIE = "ops_session"
+FUNNEL_STATUSES = [
+    "scraped", "gated", "tailoring", "resume_ready", "submitting",
+    "submitted", "verified_landed", "replied", "interviewing",
+]
+ALL_STATUSES = FUNNEL_STATUSES + [
+    "gated_out", "failed", "needs_human", "skipped", "withdrawn",
+]
+# Needs Human actions -> resulting status. Approve re-queues the
+# application at the gate (Friday/Antigravity pick it up again);
+# a replied row under review keeps 'replied' (handled in SQL).
+NEEDS_HUMAN_ACTIONS = {
+    "approve": "gated",
+    "reject": "gated_out",
+    "skip": "skipped",
+}
+
+
+# ---------------------------------------------------------------- auth
+def _session_value() -> str:
+    """Cookie value derived from the owner token; rotating the
+    token invalidates every session. Empty token -> empty value,
+    which never matches (fail-closed)."""
+    token = settings.ADMIN_API_TOKEN
+    if not token:
+        return ""
+    return hmac.new(
+        token.encode(), b"ops-dashboard-session-v1", hashlib.sha256
+    ).hexdigest()
+
+
+def _is_authed(request: Request) -> bool:
+    token = settings.ADMIN_API_TOKEN
+    if not token:
+        return False
+    auth = request.headers.get("authorization", "")
+    scheme, _, credential = auth.partition(" ")
+    if scheme.lower() == "bearer" and credential:
+        return hmac.compare_digest(credential, token)
+    cookie = request.cookies.get(SESSION_COOKIE, "")
+    return bool(cookie) and hmac.compare_digest(cookie, _session_value())
+
+
+class AuthWallMiddleware(BaseHTTPMiddleware):
+    """Login wall on every route incl. APIs. Only /login (the
+    form itself) and /healthz (no data, container health) pass."""
+
+    async def dispatch(self, request, call_next):
+        if request.url.path in ("/login", "/healthz"):
+            return await call_next(request)
+        if not settings.ADMIN_API_TOKEN:
+            return JSONResponse(
+                {"error": "dashboard auth not configured"}, status_code=503
+            )
+        if _is_authed(request):
+            return await call_next(request)
+        if request.url.path.startswith("/api/") or request.method != "GET":
+            return JSONResponse({"error": "authentication required"},
+                                status_code=401)
+        return RedirectResponse("/login", status_code=303)
+
+
+async def healthz(request: Request) -> JSONResponse:
+    return JSONResponse({"ok": True})
+
+
+async def login_get(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(request, "login.html", {"error": None})
+
+
+async def login_post(request: Request) -> Response:
+    form = await request.form()
+    token = settings.ADMIN_API_TOKEN
+    supplied = str(form.get("token", ""))
+    if not token or not hmac.compare_digest(supplied, token):
+        return templates.TemplateResponse(
+            request, "login.html",
+            {"error": "Wrong token — try again."}, status_code=401,
+        )
+    response = RedirectResponse("/", status_code=303)
+    response.set_cookie(
+        SESSION_COOKIE, _session_value(), httponly=True,
+        samesite="lax", max_age=60 * 60 * 24 * 7,
+        secure=request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto") == "https",
+    )
+    return response
+
+
+async def logout(request: Request) -> Response:
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie(SESSION_COOKIE)
+    return response
+
+
+# ------------------------------------------------------------------ db
+def _query(sql: str, params: tuple = ()) -> list[dict]:
+    pool = get_ops_dashboard_pool()
+    with pool.connection() as conn:
+        conn.row_factory = dict_row
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            return [dict(r) for r in cur.fetchall()]
+
+
+def _query_one(sql: str, params: tuple = ()) -> dict | None:
+    rows = _query(sql, params)
+    return rows[0] if rows else None
+
+
+# --------------------------------------------------------------- queries
+def kpi_data() -> dict:
+    counts = {
+        r["status"]: r["n"]
+        for r in _query(
+            "SELECT status, count(*) AS n FROM ops.applications GROUP BY status"
+        )
+    }
+    today = _query_one(
+        "SELECT count(*) AS n FROM ops.applications "
+        "WHERE submitted_at >= (now() AT TIME ZONE 'America/New_York')::date "
+        "AT TIME ZONE 'America/New_York'"
+    )
+    # Interview yield per channel: Omkar's priority metric.
+    channels = _query(
+        "SELECT source_snapshot AS channel, count(*) AS total, "
+        "count(*) FILTER (WHERE submitted_at IS NOT NULL) AS submitted, "
+        "count(*) FILTER (WHERE status IN ('replied','interviewing')) AS replied, "
+        "count(*) FILTER (WHERE status = 'interviewing') AS interviewing "
+        "FROM ops.applications GROUP BY source_snapshot "
+        "ORDER BY submitted DESC, total DESC"
+    )
+    for c in channels:
+        base = c["submitted"] or 0
+        c["reply_rate"] = round(100.0 * c["replied"] / base, 1) if base else None
+        c["interview_rate"] = (
+            round(100.0 * c["interviewing"] / base, 1) if base else None
+        )
+    return {
+        "funnel": [(s, counts.get(s, 0)) for s in FUNNEL_STATUSES],
+        "counts": counts,
+        "submitted_today": (today or {}).get("n", 0),
+        "needs_human": counts.get("needs_human", 0),
+        "channels": channels,
+    }
+
+
+def queue_jobs(status: str | None) -> list[dict]:
+    sql = (
+        "SELECT a.id AS application_id, a.status, a.skill_match_score, "
+        "a.priority_score, a.submitted_at, a.needs_human_reason, "
+        "j.title, j.company, j.location_raw, j.workplace_type, "
+        "j.effective_posted_at, j.applicant_count, j.recruiter_email, "
+        "j.apply_url, j.source "
+        "FROM ops.applications a JOIN ops.job_postings j "
+        "ON j.id = a.job_posting_id "
+    )
+    params: tuple = ()
+    if status:
+        sql += "WHERE a.status = %s "
+        params = (status,)
+    sql += "ORDER BY j.effective_posted_at DESC NULLS LAST, a.created_at DESC LIMIT 200"
+    return _query(sql, params)
+
+
+def queue_feed(status: str | None) -> list[dict]:
+    sql = (
+        "SELECT a.id AS application_id, a.status, a.skill_match_score, "
+        "a.priority_score, a.submitted_at, a.needs_human_reason, "
+        "f.extracted_title AS title, f.extracted_company AS company, "
+        "f.extracted_location AS location_raw, f.author_name, "
+        "f.author_headline, f.contact_email, f.has_email, f.post_url, "
+        "f.posted_at AS effective_posted_at, f.engagement_likes, "
+        "f.engagement_comments "
+        "FROM ops.applications a JOIN ops.linkedin_feed_posts f "
+        "ON f.id = a.feed_post_id "
+    )
+    params: tuple = ()
+    if status:
+        sql += "WHERE a.status = %s "
+        params = (status,)
+    sql += "ORDER BY f.posted_at DESC NULLS LAST, a.created_at DESC LIMIT 200"
+    return _query(sql, params)
+
+
+def needs_human_rows() -> list[dict]:
+    return _query(
+        "SELECT a.id AS application_id, a.status, a.company_normalized, "
+        "a.title_snapshot, a.source_snapshot, a.needs_human_reason, "
+        "a.last_error_code, a.last_error_message, a.updated_at, "
+        "a.recipient_email, a.submit_url "
+        "FROM ops.applications a "
+        "WHERE a.status = 'needs_human' OR a.needs_human_reason IS NOT NULL "
+        "ORDER BY a.updated_at DESC LIMIT 200"
+    )
+
+
+def application_detail(app_id: str) -> dict | None:
+    app_row = _query_one(
+        "SELECT * FROM ops.applications WHERE id = %s", (app_id,)
+    )
+    if not app_row:
+        return None
+    posting = feed = None
+    if app_row.get("job_posting_id"):
+        posting = _query_one(
+            "SELECT * FROM ops.job_postings WHERE id = %s",
+            (app_row["job_posting_id"],),
+        )
+    if app_row.get("feed_post_id"):
+        feed = _query_one(
+            "SELECT * FROM ops.linkedin_feed_posts WHERE id = %s",
+            (app_row["feed_post_id"],),
+        )
+    artifact = None
+    if app_row.get("resume_artifact_id"):
+        artifact = _query_one(
+            "SELECT id, file_name, sha256, file_size_bytes, page_count, "
+            "template_version, rendered_at FROM ops.resume_artifacts "
+            "WHERE id = %s",
+            (app_row["resume_artifact_id"],),
+        )
+    outreach = _query(
+        "SELECT direction, channel, to_address, cc_address, subject, "
+        "body_preview, gmail_message_id, gmail_thread_id, sent_at, "
+        "reply_received_at FROM ops.outreach_messages "
+        "WHERE application_id = %s ORDER BY sent_at NULLS LAST",
+        (app_id,),
+    )
+    events = _query(
+        "SELECT event_type, severity, actor, message, created_at "
+        "FROM ops.events WHERE application_id = %s "
+        "ORDER BY created_at DESC LIMIT 100",
+        (app_id,),
+    )
+    interviews = _query(
+        "SELECT stage, scheduled_at, timezone, interviewer_name, outcome "
+        "FROM ops.interviews WHERE application_id = %s "
+        "ORDER BY scheduled_at NULLS LAST",
+        (app_id,),
+    )
+    return {
+        "app": app_row, "posting": posting, "feed": feed,
+        "artifact": artifact, "outreach": outreach,
+        "events": events, "interviews": interviews,
+        "form_answers": json.dumps(
+            app_row.get("form_answers_snapshot"), indent=2, default=str
+        ) if app_row.get("form_answers_snapshot") else None,
+    }
+
+
+def agent_health() -> dict:
+    runs = _query(
+        "SELECT DISTINCT ON (agent) agent, run_type, model_name, status, "
+        "started_at, finished_at, heartbeat_at, items_attempted, "
+        "items_succeeded, items_failed, items_needs_human, "
+        "input_tokens, output_tokens, error_summary "
+        "FROM ops.agent_runs ORDER BY agent, started_at DESC"
+    )
+    quotas = _query(
+        "SELECT pool, window_type, window_start, window_end, status, "
+        "tokens_used, token_budget_hint, weekly_burn_pct, "
+        "expected_resume_at FROM ops.quota_windows "
+        "WHERE status IN ('active','exhausted','resetting') "
+        "ORDER BY window_end"
+    )
+    orphans = _query_one(
+        "SELECT count(*) AS n FROM ops.applications "
+        "WHERE claimed_by IS NOT NULL AND lease_expires_at < now()"
+    )
+    return {"runs": runs, "quotas": quotas,
+            "lease_orphans": (orphans or {}).get("n", 0)}
+
+
+# ---------------------------------------------------------------- pages
+async def home(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request, "home.html", {"kpi": kpi_data()}
+    )
+
+
+async def api_kpi(request: Request) -> JSONResponse:
+    return JSONResponse(json.loads(json.dumps(kpi_data(), default=str)))
+
+
+async def queue_page(request: Request) -> HTMLResponse:
+    kind = request.path_params["kind"]  # jobs | feed
+    status = request.query_params.get("status") or None
+    if status and status not in ALL_STATUSES:
+        status = None
+    rows = queue_jobs(status) if kind == "jobs" else queue_feed(status)
+    return templates.TemplateResponse(
+        request, "queue.html",
+        {"kind": kind, "rows": rows, "status": status,
+         "statuses": ALL_STATUSES},
+    )
+
+
+async def needs_human_page(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request, "needs_human.html", {"rows": needs_human_rows()}
+    )
+
+
+async def needs_human_action(request: Request) -> Response:
+    app_id = request.path_params["app_id"]
+    action = request.path_params["action"]
+    if action not in NEEDS_HUMAN_ACTIONS:
+        return JSONResponse({"error": "unknown action"}, status_code=404)
+    target = NEEDS_HUMAN_ACTIONS[action]
+    pool = get_ops_dashboard_pool()
+    with pool.connection() as conn:
+        conn.row_factory = dict_row
+        with conn.cursor() as cur:
+            # Approve on a replied-under-review row keeps 'replied';
+            # every action clears reason + lease. Only rows actually
+            # awaiting a human move (idempotent double-tap = no-op).
+            cur.execute(
+                "UPDATE ops.applications SET "
+                "status = CASE WHEN status = 'replied' AND %s = 'approve' "
+                "THEN 'replied' ELSE %s END, "
+                "needs_human_reason = NULL, claimed_by = NULL, "
+                "claimed_at = NULL, lease_expires_at = NULL, "
+                "updated_at = now() "
+                "WHERE id = %s AND (status = 'needs_human' "
+                "OR needs_human_reason IS NOT NULL) "
+                "RETURNING id, status",
+                (action, target, app_id),
+            )
+            row = cur.fetchone()
+            if row:
+                # Audit row; savepoint so a pre-016 database (no
+                # INSERT grant yet) still records the decision.
+                cur.execute("SAVEPOINT evt")
+                try:
+                    cur.execute(
+                        "INSERT INTO ops.events (application_id, "
+                        "event_type, actor, message, payload) VALUES "
+                        "(%s, 'needs_human_action', 'omkar', %s, %s::jsonb)",
+                        (app_id, f"dashboard {action}",
+                         json.dumps({"action": action,
+                                     "new_status": row["status"]})),
+                    )
+                    cur.execute("RELEASE SAVEPOINT evt")
+                except Exception:
+                    cur.execute("ROLLBACK TO SAVEPOINT evt")
+                    logger.warning("event insert failed (migration 016?)")
+        conn.commit()
+    if not row:
+        return JSONResponse(
+            {"error": "not awaiting human or not found"}, status_code=409
+        )
+    return RedirectResponse("/needs-human", status_code=303)
+
+
+async def detail_page(request: Request) -> HTMLResponse:
+    detail = application_detail(request.path_params["app_id"])
+    if not detail:
+        return HTMLResponse("not found", status_code=404)
+    return templates.TemplateResponse(request, "detail.html", detail)
+
+
+async def agents_page(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request, "agents.html", {"health": agent_health()}
+    )
+
+
+async def artifact_download(request: Request) -> Response:
+    row = _query_one(
+        "SELECT id, file_name, storage_uri, sha256 "
+        "FROM ops.resume_artifacts WHERE id = %s",
+        (request.path_params["artifact_id"],),
+    )
+    if not row:
+        return JSONResponse({"error": "artifact not found"}, status_code=404)
+    try:
+        data = load_verified_artifact(row)
+    except ArtifactMissing:
+        return JSONResponse({"error": "artifact file missing"}, status_code=404)
+    except ArtifactMismatch:
+        return JSONResponse({"error": "sha256 mismatch"}, status_code=409)
+    return Response(
+        data, media_type="application/pdf",
+        headers={"Content-Disposition":
+                 f'attachment; filename="{row["file_name"]}"'},
+    )
+
+
+app = Starlette(
+    routes=[
+        Route("/healthz", healthz),
+        Route("/login", login_get, methods=["GET"]),
+        Route("/login", login_post, methods=["POST"]),
+        Route("/logout", logout, methods=["POST"]),
+        Route("/", home),
+        Route("/api/kpi", api_kpi),
+        Route("/queue/{kind}", queue_page),
+        Route("/needs-human", needs_human_page),
+        Route("/needs-human/{app_id}/{action}", needs_human_action,
+              methods=["POST"]),
+        Route("/applications/{app_id}", detail_page),
+        Route("/agents", agents_page),
+        Route("/artifacts/{artifact_id}", artifact_download),
+    ],
+)
+app.add_middleware(AuthWallMiddleware)

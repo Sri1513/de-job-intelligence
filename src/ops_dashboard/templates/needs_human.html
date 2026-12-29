@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% block title %}Needs Human{% endblock %}{% block body %}
+<h1 class="text-2xl font-bold mb-4">Needs Human inbox</h1>
+<p class="text-sm text-slate-400 mb-4">Approve re-queues at the gate; reject gates out; skip parks it. Every action writes an event.</p>
+<div class="space-y-3">
+{% for r in rows %}
+<div class="bg-slate-900/70 border border-amber-900/60 rounded-xl p-4 flex flex-wrap gap-3 items-center">
+  <div class="min-w-64">
+    <a class="text-emerald-300 hover:underline font-semibold" href="/applications/{{ r.application_id }}">{{ r.title_snapshot }}</a>
+    <div class="text-sm text-slate-400">{{ r.company_normalized }} · {{ r.source_snapshot }} · {{ r.status }}</div>
+    <div class="text-sm text-amber-400">{{ r.needs_human_reason or "" }}{% if r.last_error_message %} — {{ r.last_error_message }}{% endif %}</div>
+  </div>
+  <div class="ml-auto flex gap-2">
+    {% for action, label, cls in [("approve","Approve","bg-emerald-600 hover:bg-emerald-500"),("reject","Reject","bg-red-700 hover:bg-red-600"),("skip","Skip","bg-slate-700 hover:bg-slate-600")] %}
+    <form method="post" action="/needs-human/{{ r.application_id }}/{{ action }}">
+      <button class="{{ cls }} text-white text-sm font-semibold px-4 py-2 rounded-lg">{{ label }}</button>
+    </form>{% endfor %}
+  </div>
+</div>
+{% else %}<p class="text-slate-400">Inbox zero. Nothing waiting on you.</p>{% endfor %}
+</div>{% endblock %}

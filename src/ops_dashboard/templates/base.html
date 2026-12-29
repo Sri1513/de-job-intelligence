@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{% block title %}Ops{% endblock %} — Private Ops</title>
+<script src="https://cdn.tailwindcss.com"></script></head>
+<body class="bg-slate-950 text-slate-100 font-sans min-h-screen">
+<nav class="border-b border-slate-800 bg-slate-900/70 backdrop-blur px-6 py-3 flex flex-wrap gap-4 items-center text-sm">
+  <span class="font-bold text-emerald-400">🔒 Ops</span>
+  <a class="hover:text-emerald-300" href="/">Funnel</a>
+  <a class="hover:text-emerald-300" href="/queue/jobs">Formal jobs</a>
+  <a class="hover:text-emerald-300" href="/queue/feed">Feed posts</a>
+  <a class="hover:text-emerald-300" href="/needs-human">Needs Human</a>
+  <a class="hover:text-emerald-300" href="/agents">Agents</a>
+  <form method="post" action="/logout" class="ml-auto">
+    <button class="text-slate-400 hover:text-slate-200">Log out</button>
+  </form>
+</nav>
+<main class="p-6 max-w-7xl mx-auto">{% block body %}{% endblock %}</main>
+</body></html>
