@@ -187,12 +187,15 @@ def test_split_queues_hit_separate_tables(client):
         "blocked_until": None, "block_reason": "no H-1B",
         "outreach_sent_at": None, "outreach_status": None,
         "outreach_to": None,
+        "description": "Build pipelines with Spark and Airflow.",
     }])]
     r = c.get("/queue/jobs?status=gated&date=all", headers=AUTH)
     assert r.status_code == 200 and "Example Corp" in r.text
     assert "80%" in r.text and "No sponsorship" in r.text
     assert "Posted: —" in r.text and "✉ none" in r.text
     assert "recruiter@example.com" in r.text
+    assert "<details>" in r.text and "Job description" in r.text
+    assert "Build pipelines with Spark" in r.text
     sql, params = pool.calls[-1]
     assert "ops.linkedin_feed_posts" not in sql
     assert params == ("gated",)
@@ -212,11 +215,13 @@ def test_split_queues_hit_separate_tables(client):
         "outreach_to": "recruiter@example.com",
         "engagement_likes": 3,
         "engagement_comments": 1,
+        "description": "Hiring a data engineer, DM me.",
     }])]
     r = c.get("/queue/feed?date=all", headers=AUTH)
     assert r.status_code == 200 and "A Recruiter" in r.text
     assert "72%" in r.text and "Sponsors" in r.text
     assert "✉ Sent" in r.text
+    assert "Hiring a data engineer, DM me." in r.text
     assert "ops.job_postings" not in pool.calls[-1][0]
 
 
