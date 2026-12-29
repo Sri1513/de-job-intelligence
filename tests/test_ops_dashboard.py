@@ -173,7 +173,8 @@ def test_kpi_funnel_and_channel_yield(client):
 def test_split_queues_hit_separate_tables(client):
     c, pool = client
     pool.script = [("ops.job_postings", [{
-        "application_id": APP_ID, "status": "gated",
+        "application_id": APP_ID, "status": "gated_out",
+        "gate_reason": "Unable to sponsor visas",
         "skill_match_score": 80, "priority_score": 1,
         "submitted_at": None, "needs_human_reason": None,
         "title": "Data Engineer", "company": "Example Corp",
@@ -189,19 +190,20 @@ def test_split_queues_hit_separate_tables(client):
         "outreach_to": None,
         "description": "Build pipelines with Spark and Airflow.",
     }])]
-    r = c.get("/queue/jobs?status=gated&date=all", headers=AUTH)
+    r = c.get("/queue/jobs?status=gated_out&date=all", headers=AUTH)
     assert r.status_code == 200 and "Example Corp" in r.text
     assert "80%" in r.text and "No sponsorship" in r.text
     assert "Posted: —" in r.text and "✉ none" in r.text
     assert "recruiter@example.com" in r.text
-    assert "Fit Score" in r.text and "Role &amp; AI Insights" in r.text
+    assert "Fit Score" in r.text and "Role" in r.text and "AI Insights" not in r.text
     assert "Missing Skills" in r.text and "Actions" in r.text
     assert "<details" in r.text and "Job description" in r.text
-    assert "Personal Notes" in r.text and "✓ Gated" in r.text
+    assert "Personal Notes" in r.text and "Save notes" in r.text and "🚫 Gated out" in r.text
+    assert "Gated out: Unable to sponsor visas" in r.text
     assert "Build pipelines with Spark" in r.text
     sql, params = pool.calls[-1]
     assert "ops.linkedin_feed_posts" not in sql
-    assert params == ("gated",)
+    assert params == ("gated_out",)
 
     pool.script = [("ops.linkedin_feed_posts", [{
         "application_id": APP_ID, "status": "scraped",
@@ -216,6 +218,7 @@ def test_split_queues_hit_separate_tables(client):
         "blocked_until": None, "block_reason": None,
         "outreach_sent_at": "2026-12-29 10:15", "outreach_status": "sent",
         "outreach_to": "recruiter@example.com",
+        "follow_up_due_at": "2026-12-29 11:15", "follow_up_count": 0,
         "engagement_likes": 3,
         "engagement_comments": 1,
         "description": "Hiring a data engineer, DM me.",
@@ -223,7 +226,10 @@ def test_split_queues_hit_separate_tables(client):
     r = c.get("/queue/feed?date=all", headers=AUTH)
     assert r.status_code == 200 and "A Recruiter" in r.text
     assert "72%" in r.text and "Sponsors" in r.text
-    assert "✉ Sent" in r.text and "✉ Emailed" in r.text
+    assert "✉ Email sent" in r.text and "bg-green-600" in r.text
+    assert "Status: submitted" not in r.text
+    assert "Follow-up due" in r.text and "✅ Applied" not in r.text
+    assert "Status:" not in r.text
     assert "Hiring a data engineer, DM me." in r.text
     assert "ops.job_postings" not in pool.calls[-1][0]
 
@@ -325,3 +331,17 @@ def test_date_first_default_and_picker(client):
     r = c.get("/?date=2026-12-28", headers=AUTH)
     assert r.status_code == 200 and "2026-12-28" in r.text
     assert "Formal jobs" in r.text  # table main, funnel strip below
+
+
+def test_notes_save_persists_and_requires_auth(client):
+    c, pool = client
+    assert c.post(f"/applications/{APP_ID}/notes",
+                  data={"notes": "x"}).status_code == 401
+    pool.script = [("UPDATE ops.applications", {"id": APP_ID})]
+    r = c.post(f"/applications/{APP_ID}/notes", headers=AUTH,
+               data={"notes": "Call recruiter Friday"},
+               )
+    assert r.status_code == 303
+    sql, params = [call for call in pool.calls
+                   if "jsonb_set" in call[0]][0]
+    assert "'{notes}'" in sql and params == ("Call recruiter Friday", APP_ID)

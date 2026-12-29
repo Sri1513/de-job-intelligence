@@ -1,20 +1,20 @@
-{# Tile view exactly like jobs.sriomkar.com: FIT SCORE | ROLE & AI INSIGHTS |
+{# Tile view: FIT SCORE | ROLE |
    LOCATION/TYPE | MISSING SKILLS | ACTIONS, glass tiles, JD expand inside role tile. #}
 {% set state_labels = {"scraped":"🔍 Scraped","gated":"✓ Gated","gated_out":"🚫 Gated out",
   "tailoring":"⚙️ Processing","resume_ready":"📄 Resume ready","submitting":"⚙️ Processing",
   "submitted":"✅ Applied","verified":"✅ Applied","replied":"💬 Replied",
   "interviewing":"🎯 Interviewing","needs_human":"🙋 Needs human","failed":"❌ Failed",
   "skipped":"⏭ Skipped","withdrawn":"↩ Withdrawn"} %}
-{% set state_colors = {"scraped":"bg-slate-600","gated":"bg-blue-600","gated_out":"bg-red-600",
+{% set state_colors = {"scraped":"bg-slate-600","gated":"bg-blue-600","gated_out":"bg-neutral-700",
   "tailoring":"bg-amber-600","resume_ready":"bg-violet-600","submitting":"bg-amber-600",
-  "submitted":"bg-emerald-600","verified":"bg-emerald-600","replied":"bg-emerald-600",
-  "interviewing":"bg-emerald-600","needs_human":"bg-amber-600","failed":"bg-red-600"} %}
+  "submitted":"bg-green-600","verified":"bg-green-600","replied":"bg-green-600",
+  "interviewing":"bg-green-600","needs_human":"bg-amber-600","failed":"bg-red-600"} %}
 <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-2xl dj-glass-tile">
 <div class="overflow-x-auto">
 <table class="w-full text-left border-collapse min-w-[980px]">
 <thead><tr class="bg-slate-800/60 text-slate-200 text-xs uppercase tracking-wider border-b border-white/10 dj-glass-head">
 <th class="p-4 w-24">Fit Score</th>
-<th class="p-4 w-1/3">Role &amp; AI Insights</th>
+<th class="p-4 w-1/3">Role</th>
 <th class="p-4">Location / Type</th>
 <th class="p-4 w-1/4">Missing Skills</th>
 <th class="p-4 w-48">Actions</th>
@@ -43,16 +43,19 @@
     <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-950/60 text-emerald-200 border border-emerald-800/60">✓ Sponsors</span>
     {% endif %}
   </div>
-  <div class="mt-3 rounded-lg border border-white/10 p-3 text-xs italic text-slate-200 dj-glass-subtile">
-    💡 AI: "{{ r.ai_insight or ('Pending AI evaluation…' if r.status == 'scraped' else 'Gate: ' ~ r.status) }}"
-  </div>
-  <details class="mt-2 rounded-lg border border-white/10 dj-glass-subtile">
+  {% if r.status == "gated_out" %}
+  <div class="mt-3 rounded-lg border border-red-800/60 bg-red-950/40 p-3 text-xs text-red-200">🚫 Gated out: {{ (r.gate_reason or r.needs_human_reason or r.block_reason or ("No sponsorship — company flagged" if r.known_sponsorship == "no" else "Gate criteria not met"))|truncate(180, True) }}</div>
+  {% endif %}
+  <details class="mt-3 rounded-lg border border-white/10 dj-glass-subtile">
     <summary class="cursor-pointer px-3 py-2.5 text-xs font-semibold text-slate-100 select-none">▶ 📄 {{ "Job description" if kind == "jobs" else "Post" }}</summary>
     <pre class="text-xs text-slate-200 whitespace-pre-wrap break-words max-h-96 overflow-auto px-3 pb-3">{{ r.description or "No description captured." }}</pre>
   </details>
   <details class="mt-2 rounded-lg border border-white/10 dj-glass-subtile">
-    <summary class="cursor-pointer px-3 py-2.5 text-xs font-semibold text-slate-100 select-none">▶ 📝 Personal Notes</summary>
-    <div class="text-xs text-slate-300 px-3 pb-3">{{ r.personal_notes or "No notes yet." }}</div>
+    <summary class="cursor-pointer px-3 py-2.5 text-xs font-semibold text-slate-100 select-none">▶ 📝 Personal Notes{% if r.personal_notes %} •{% endif %}</summary>
+    <form method="post" action="/applications/{{ r.application_id }}/notes" class="px-3 pb-3">
+      <textarea name="notes" rows="3" maxlength="4000" placeholder="No notes yet." class="w-full rounded-md bg-slate-900/70 border border-white/10 text-xs text-slate-100 p-2">{{ r.personal_notes or "" }}</textarea>
+      <button type="submit" class="mt-2 dj-color-glass bg-blue-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg">Save notes</button>
+    </form>
   </details>
   <div class="text-[11px] text-slate-400 mt-2 font-mono break-all">ID: {{ r.source_job_id if kind == "jobs" and r.source_job_id else r.application_id }}</div>
 </td>
@@ -61,7 +64,7 @@
   <div class="mt-2 flex flex-col items-start gap-1.5">
     {% set type = r.workplace_type or r.employment_type %}
     <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800/80 text-slate-200 border border-white/10">{{ type or "Unknown" }}</span>
-    <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800/80 text-slate-200 border border-white/10">Status: {{ r.status }}</span>
+    {% if kind == "jobs" %}<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800/80 text-slate-200 border border-white/10">Status: {{ r.status }}</span>{% endif %}
     <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800/80 text-slate-200 border border-white/10 uppercase">{{ r.source if kind == "jobs" and r.source else "LINKEDIN FEED" }}</span>
     {% if kind == "jobs" and r.applicant_count is not none %}<span class="text-slate-300">{{ r.applicant_count }} applicants</span>{% endif %}
     {% if kind == "feed" and r.author_name %}<span class="text-slate-300">{{ r.author_name }}</span>{% endif %}
@@ -78,7 +81,7 @@
   <div class="mt-3 space-y-1">
     <div class="break-all text-slate-200">{{ email or "—" }}</div>
     {% if r.outreach_sent_at or r.outreach_status == "sent" %}
-    <span class="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-950/60 text-emerald-200 border border-emerald-800/60">✉ Sent{% if r.outreach_sent_at %} {{ r.outreach_sent_at.strftime("%m/%d %H:%M") if r.outreach_sent_at.strftime is defined else r.outreach_sent_at }}{% endif %}</span>
+    <span class="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-950/60 text-emerald-200 border border-emerald-800/60">✉ {{ "Email sent" if kind == "feed" else "Sent" }}{% if r.outreach_sent_at %} {{ r.outreach_sent_at.strftime("%m/%d %H:%M") if r.outreach_sent_at.strftime is defined else r.outreach_sent_at }}{% endif %}</span>
     {% elif r.outreach_status %}
     <span class="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-950/60 text-amber-200 border border-amber-800/60">✉ {{ r.outreach_status }}</span>
     {% else %}<span class="text-slate-400 text-[11px]">✉ none</span>{% endif %}
@@ -87,9 +90,9 @@
 <td class="p-4">
   <div class="flex flex-col gap-2">
     {% if src_url %}<a href="{{ src_url }}" target="_blank" rel="noopener" class="dj-color-glass bg-blue-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">📍 {{ r.location_raw or "Source" }} ↗</a>{% endif %}
-    <span class="dj-color-glass {{ state_colors.get(r.status, 'bg-slate-600') }} text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">{{ state_labels.get(r.status, r.status) }}</span>
+    {% if kind == "jobs" %}<span class="dj-color-glass {{ state_colors.get(r.status, 'bg-slate-600') }} text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">{{ state_labels.get(r.status, r.status) }}</span>{% endif %}
     {% if r.outreach_sent_at or r.outreach_status == "sent" %}
-    <span class="dj-color-glass bg-violet-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">✉ Emailed{% if r.outreach_sent_at %} {{ r.outreach_sent_at.strftime("%m/%d %H:%M") if r.outreach_sent_at.strftime is defined else r.outreach_sent_at }}{% endif %}</span>
+<span class="dj-color-glass {{ 'bg-green-600' if kind == "feed" else 'bg-violet-600' }} text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">✉ {{ "Email sent" if kind == "feed" else "Emailed" }}{% if r.outreach_sent_at %} {{ r.outreach_sent_at.strftime("%m/%d %H:%M") if r.outreach_sent_at.strftime is defined else r.outreach_sent_at }}{% endif %}</span>
     {% if r.follow_up_sent_at or (r.follow_up_count or 0) > 0 %}
     <span class="dj-color-glass bg-teal-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">↪ Follow-up sent{% if r.follow_up_sent_at %} {{ r.follow_up_sent_at[:16].replace("T", " ") }}{% endif %}</span>
     {% elif r.follow_up_state == "sending" %}
@@ -99,10 +102,10 @@
     {% elif r.follow_up_due_at %}
     <span class="dj-color-glass bg-slate-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">↪ Follow-up due {{ r.follow_up_due_at.strftime("%m/%d %H:%M") if r.follow_up_due_at.strftime is defined else r.follow_up_due_at }}</span>
     {% endif %}
-    {% elif email %}
+    {% elif email or kind == "feed" %}
     <span class="dj-color-glass bg-slate-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">✉ Not emailed</span>
     {% endif %}
-    {% if r.submitted_at %}<span class="text-[11px] text-slate-300 text-center">Applied {{ r.submitted_at.strftime("%m/%d %H:%M") if r.submitted_at.strftime is defined else r.submitted_at }}</span>{% endif %}
+    {% if kind == "jobs" and r.submitted_at %}<span class="text-[11px] text-slate-300 text-center">Applied {{ r.submitted_at.strftime("%m/%d %H:%M") if r.submitted_at.strftime is defined else r.submitted_at }}</span>{% endif %}
     {% if r.needs_human_reason %}<span class="text-[11px] text-amber-300 text-center">{{ r.needs_human_reason }}</span>{% endif %}
   </div>
 </td>
