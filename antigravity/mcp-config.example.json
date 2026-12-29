@@ -1,0 +1,1 @@
+{"_comment":"Copy into Antigravity's MCP config on the laptop. Replace REPLACE_WITH_OPS_MCP_TOKEN with the OPS_MCP_TOKEN value from the jobs VM .env (/opt/projects/de-job-intelligence/.env). Never commit the real token.","mcpServers":{"job-ops":{"headers":{"Authorization":"Bearer REPLACE_WITH_OPS_MCP_TOKEN"},"url":"https://mcp.sriomkar.com/mcp/ops"}}}
