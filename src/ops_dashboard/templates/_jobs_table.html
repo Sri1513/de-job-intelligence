@@ -59,6 +59,14 @@
   {% endif %}
 </td>
 </tr>
+<tr class="bg-slate-900/60">
+<td colspan="6" class="px-2.5 pb-2.5 pt-0">
+  <details>
+    <summary class="cursor-pointer text-xs text-emerald-300 hover:underline select-none">{{ "Job description" if kind == "jobs" else "Post" }} ▸ expand</summary>
+    <pre class="text-xs text-slate-300 whitespace-pre-wrap break-words mt-2 max-h-96 overflow-auto bg-slate-950/60 border border-slate-800 rounded-lg p-3">{{ r.description or "No description captured." }}</pre>
+  </details>
+</td>
+</tr>
 {% else %}
 <tr><td colspan="6" class="p-6 text-center text-slate-500">Nothing scraped for this date yet.</td></tr>
 {% endfor %}
