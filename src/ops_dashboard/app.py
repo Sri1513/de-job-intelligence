@@ -228,7 +228,6 @@ def queue_jobs(status: str | None, on_date: date | None = None) -> list[dict]:
     sql = (
         "SELECT a.id AS application_id, a.status, a.skill_match_score, "
         "a.extra->>'match_score' AS match_extra, "
-        "COALESCE(a.extra->>'ai_insight', a.extra->>'gate_note', a.extra->>'gate_reason') AS ai_insight, "
         "a.extra->'missing_skills' AS missing_skills, a.extra->>'notes' AS personal_notes, "
         "a.priority_score, a.submitted_at, a.needs_human_reason, "
         "j.title, j.company, j.location_raw, j.workplace_type, "
@@ -266,7 +265,6 @@ def queue_feed(status: str | None, on_date: date | None = None) -> list[dict]:
     sql = (
         "SELECT a.id AS application_id, a.status, a.skill_match_score, "
         "a.extra->>'match_score' AS match_extra, "
-        "COALESCE(a.extra->>'ai_insight', a.extra->>'gate_note', a.extra->>'gate_reason') AS ai_insight, "
         "a.extra->'missing_skills' AS missing_skills, a.extra->>'notes' AS personal_notes, "
         "a.priority_score, a.submitted_at, a.needs_human_reason, "
         "f.extracted_title AS title, f.extracted_company AS company, "
@@ -480,6 +478,52 @@ async def needs_human_action(request: Request) -> Response:
     return RedirectResponse("/needs-human", status_code=303)
 
 
+async def notes_save(request: Request) -> Response:
+    """Persist Omkar's personal notes on the application (extra.notes).
+    Auth wall already enforced; dashboard role holds UPDATE on
+    ops.applications (migration 014)."""
+    app_id = request.path_params["app_id"]
+    form = await request.form()
+    notes = str(form.get("notes", ""))[:4000]
+    pool = get_ops_dashboard_pool()
+    with pool.connection() as conn:
+        conn.row_factory = dict_row
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE ops.applications SET "
+                "extra = jsonb_set(COALESCE(extra, '{}'::jsonb), "
+                "'{notes}', to_jsonb(%s::text)), updated_at = now() "
+                "WHERE id = %s RETURNING id",
+                (notes, app_id),
+            )
+            row = cur.fetchone()
+            if row:
+                cur.execute("SAVEPOINT evt")
+                try:
+                    cur.execute(
+                        "INSERT INTO ops.events (application_id, "
+                        "event_type, actor, message, payload) VALUES "
+                        "(%s, 'notes_updated', 'omkar', 'dashboard notes', "
+                        "%s::jsonb)",
+                        (app_id, json.dumps({"chars": len(notes)})),
+                    )
+                    cur.execute("RELEASE SAVEPOINT evt")
+                except Exception:
+                    cur.execute("ROLLBACK TO SAVEPOINT evt")
+                    logger.warning("event insert failed (migration 016?)")
+        conn.commit()
+    if not row:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    referer = request.headers.get("referer", "")
+    target = "/"
+    if referer:
+        from urllib.parse import urlparse
+        parsed = urlparse(referer)
+        if parsed.path.startswith("/") and not parsed.path.startswith("//"):
+            target = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+    return RedirectResponse(target, status_code=303)
+
+
 async def detail_page(request: Request) -> HTMLResponse:
     detail = application_detail(request.path_params["app_id"])
     if not detail:
@@ -527,6 +571,8 @@ app = Starlette(
         Route("/needs-human/{app_id}/{action}", needs_human_action,
               methods=["POST"]),
         Route("/applications/{app_id}", detail_page),
+        Route("/applications/{app_id}/notes", notes_save,
+              methods=["POST"]),
         Route("/agents", agents_page),
         Route("/artifacts/{artifact_id}", artifact_download),
     ],

@@ -194,10 +194,10 @@ def test_split_queues_hit_separate_tables(client):
     assert "80%" in r.text and "No sponsorship" in r.text
     assert "Posted: —" in r.text and "✉ none" in r.text
     assert "recruiter@example.com" in r.text
-    assert "Fit Score" in r.text and "Role &amp; AI Insights" in r.text
+    assert "Fit Score" in r.text and "Role" in r.text and "AI Insights" not in r.text
     assert "Missing Skills" in r.text and "Actions" in r.text
     assert "<details" in r.text and "Job description" in r.text
-    assert "Personal Notes" in r.text and "✓ Gated" in r.text
+    assert "Personal Notes" in r.text and "Save notes" in r.text and "✓ Gated" in r.text
     assert "Build pipelines with Spark" in r.text
     sql, params = pool.calls[-1]
     assert "ops.linkedin_feed_posts" not in sql
@@ -325,3 +325,17 @@ def test_date_first_default_and_picker(client):
     r = c.get("/?date=2026-12-28", headers=AUTH)
     assert r.status_code == 200 and "2026-12-28" in r.text
     assert "Formal jobs" in r.text  # table main, funnel strip below
+
+
+def test_notes_save_persists_and_requires_auth(client):
+    c, pool = client
+    assert c.post(f"/applications/{APP_ID}/notes",
+                  data={"notes": "x"}).status_code == 401
+    pool.script = [("UPDATE ops.applications", {"id": APP_ID})]
+    r = c.post(f"/applications/{APP_ID}/notes", headers=AUTH,
+               data={"notes": "Call recruiter Friday"},
+               )
+    assert r.status_code == 303
+    sql, params = [call for call in pool.calls
+                   if "jsonb_set" in call[0]][0]
+    assert "'{notes}'" in sql and params == ("Call recruiter Friday", APP_ID)
