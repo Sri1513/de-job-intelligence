@@ -173,7 +173,8 @@ def test_kpi_funnel_and_channel_yield(client):
 def test_split_queues_hit_separate_tables(client):
     c, pool = client
     pool.script = [("ops.job_postings", [{
-        "application_id": APP_ID, "status": "gated",
+        "application_id": APP_ID, "status": "gated_out",
+        "gate_reason": "Unable to sponsor visas",
         "skill_match_score": 80, "priority_score": 1,
         "submitted_at": None, "needs_human_reason": None,
         "title": "Data Engineer", "company": "Example Corp",
@@ -189,7 +190,7 @@ def test_split_queues_hit_separate_tables(client):
         "outreach_to": None,
         "description": "Build pipelines with Spark and Airflow.",
     }])]
-    r = c.get("/queue/jobs?status=gated&date=all", headers=AUTH)
+    r = c.get("/queue/jobs?status=gated_out&date=all", headers=AUTH)
     assert r.status_code == 200 and "Example Corp" in r.text
     assert "80%" in r.text and "No sponsorship" in r.text
     assert "Posted: —" in r.text and "✉ none" in r.text
@@ -197,11 +198,12 @@ def test_split_queues_hit_separate_tables(client):
     assert "Fit Score" in r.text and "Role" in r.text and "AI Insights" not in r.text
     assert "Missing Skills" in r.text and "Actions" in r.text
     assert "<details" in r.text and "Job description" in r.text
-    assert "Personal Notes" in r.text and "Save notes" in r.text and "✓ Gated" in r.text
+    assert "Personal Notes" in r.text and "Save notes" in r.text and "🚫 Gated out" in r.text
+    assert "Gated out: Unable to sponsor visas" in r.text
     assert "Build pipelines with Spark" in r.text
     sql, params = pool.calls[-1]
     assert "ops.linkedin_feed_posts" not in sql
-    assert params == ("gated",)
+    assert params == ("gated_out",)
 
     pool.script = [("ops.linkedin_feed_posts", [{
         "application_id": APP_ID, "status": "scraped",
@@ -224,7 +226,8 @@ def test_split_queues_hit_separate_tables(client):
     r = c.get("/queue/feed?date=all", headers=AUTH)
     assert r.status_code == 200 and "A Recruiter" in r.text
     assert "72%" in r.text and "Sponsors" in r.text
-    assert "✉ Sent" in r.text and "✉ Emailed" in r.text
+    assert "✉ Email sent" in r.text and "bg-green-600" in r.text
+    assert "Status: submitted" not in r.text
     assert "Follow-up due" in r.text and "✅ Applied" not in r.text
     assert "Status:" not in r.text
     assert "Hiring a data engineer, DM me." in r.text
