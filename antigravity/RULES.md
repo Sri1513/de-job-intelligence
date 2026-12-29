@@ -110,3 +110,19 @@ Report `outcome: "needs_human"` with the matching reason and move on:
 - The supervisor restarts runs after reset; on restart, re-sync the
   profile version and claim fresh tasks — never resume a half-filled
   form from memory.
+
+## Column completeness (Omkar, Dec 28, 2026)
+
+- Every column/field requested in the ingest schema MUST land populated
+  for every item, or the item is reported as an explicit extraction
+  failure with the missing fields named — never silently ingested with
+  nulls, never dropped without a report.
+- Before `ops_ingest_batch`, audit the extracted batch field-by-field:
+  count nulls per column. If a required column (e.g. title, company)
+  is null across the batch, that is a selector/script bug: fix the
+  extraction script (e.g. LinkedIn SDUI DOM selectors), re-extract,
+  and only then ingest. Do not ingest a batch you know will fail
+  validation.
+- Script changes are allowed and expected to achieve this; report
+  what changed in the run report so Friday can review and land it
+  upstream.
