@@ -3,7 +3,7 @@
 <p class="text-sm text-slate-400 mb-4">Approve re-queues at the gate; reject gates out; skip parks it. Every action writes an event.</p>
 <div class="space-y-3">
 {% for r in rows %}
-<div class="bg-slate-900/70 border border-amber-900/60 rounded-xl p-4 flex flex-wrap gap-3 items-center">
+<div class="dj-glass-tile border border-amber-900/60 rounded-xl p-4 flex flex-wrap gap-3 items-center">
   <div class="min-w-64">
     <a class="text-emerald-300 hover:underline font-semibold" href="/applications/{{ r.application_id }}">{{ r.title_snapshot }}</a>
     <div class="text-sm text-slate-400">{{ r.company_normalized }} · {{ r.source_snapshot }} · {{ r.status }}</div>

@@ -345,3 +345,15 @@ def test_notes_save_persists_and_requires_auth(client):
     sql, params = [call for call in pool.calls
                    if "jsonb_set" in call[0]][0]
     assert "'{notes}'" in sql and params == ("Call recruiter Friday", APP_ID)
+def test_glass_theme_matches_jobs_dashboard(client):
+    c, pool = client
+    pool.script = [("ops.job_postings", [])]
+    r = c.get("/queue/jobs", headers=AUTH)
+    assert r.status_code == 200
+    # Exact clear-theme vars + wallpaper/veil from jobs dashboard.html
+    assert 'data-glass="clear"' in r.text
+    assert "--dj-glass-bg: rgba(15, 23, 42, 0.18)" in r.text
+    assert "--dj-glass-blur: blur(6px) saturate(1.25)" in r.text
+    assert "--dj-veil-bg: rgba(2, 6, 23, 0.26)" in r.text
+    assert 'id="dj-wallpaper-layer"' in r.text and 'id="dj-wallpaper-veil"' in r.text
+    assert "bg-slate-900" not in r.text
