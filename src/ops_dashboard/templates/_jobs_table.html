@@ -1,74 +1,105 @@
-{# Compact table mirroring jobs.sriomkar.com (dashboard.html):
-   fit badge first, role+company+posted badge, location/type,
-   slate glass classes, tighter p-2.5 rows to save space. #}
-<div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-2xl">
+{# Tile view exactly like jobs.sriomkar.com: FIT SCORE | ROLE & AI INSIGHTS |
+   LOCATION/TYPE | MISSING SKILLS | ACTIONS, glass tiles, JD expand inside role tile. #}
+{% set state_labels = {"scraped":"🔍 Scraped","gated":"✓ Gated","gated_out":"🚫 Gated out",
+  "tailoring":"⚙️ Processing","resume_ready":"📄 Resume ready","submitting":"⚙️ Processing",
+  "submitted":"✅ Applied","verified":"✅ Applied","replied":"💬 Replied",
+  "interviewing":"🎯 Interviewing","needs_human":"🙋 Needs human","failed":"❌ Failed",
+  "skipped":"⏭ Skipped","withdrawn":"↩ Withdrawn"} %}
+{% set state_colors = {"scraped":"bg-slate-600","gated":"bg-blue-600","gated_out":"bg-red-600",
+  "tailoring":"bg-amber-600","resume_ready":"bg-violet-600","submitting":"bg-amber-600",
+  "submitted":"bg-emerald-600","verified":"bg-emerald-600","replied":"bg-emerald-600",
+  "interviewing":"bg-emerald-600","needs_human":"bg-amber-600","failed":"bg-red-600"} %}
+<div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-2xl dj-glass-tile">
 <div class="overflow-x-auto">
-<table class="w-full text-left border-collapse">
-<thead><tr class="bg-slate-800/60 text-slate-300 text-xs uppercase tracking-wider border-b border-slate-800">
-<th class="p-2.5 w-20">Match</th>
-<th class="p-2.5 w-1/3">Role &amp; Company</th>
-<th class="p-2.5">Location / Type</th>
-<th class="p-2.5">Status</th>
-<th class="p-2.5">{{ "Applicants" if kind == "jobs" else "Author" }}</th>
-<th class="p-2.5">Email</th>
+<table class="w-full text-left border-collapse min-w-[980px]">
+<thead><tr class="bg-slate-800/60 text-slate-200 text-xs uppercase tracking-wider border-b border-white/10 dj-glass-head">
+<th class="p-4 w-24">Fit Score</th>
+<th class="p-4 w-1/3">Role &amp; AI Insights</th>
+<th class="p-4">Location / Type</th>
+<th class="p-4 w-1/4">Missing Skills</th>
+<th class="p-4 w-48">Actions</th>
 </tr></thead>
-<tbody class="divide-y divide-slate-800/60 text-sm">
+<tbody class="divide-y divide-white/10 text-sm">
 {% for r in rows %}
 {% set match = r.skill_match_score if r.skill_match_score is not none else r.match_extra %}
-<tr class="hover:bg-slate-800/40 transition-colors">
-<td class="p-2.5 align-top">
+{% set email = r.recruiter_email if kind == "jobs" else r.contact_email %}
+{% set src_url = r.apply_url if kind == "jobs" else r.post_url %}
+<tr class="dj-glass-row align-top">
+<td class="p-4">
   {% if match is not none and match != "" %}
-  <span class="px-2.5 py-1 rounded-md border font-semibold text-xs {{ 'text-emerald-400 bg-emerald-950/40 border-emerald-900' if match|float >= 50 else 'text-amber-400 bg-amber-950/40 border-amber-900' }}">{{ match|float|round|int }}%</span>
-  {% else %}<span class="text-slate-500 text-xs">—</span>{% endif %}
+  <span class="px-2.5 py-1 rounded-md border font-semibold text-xs {{ 'text-emerald-300 bg-emerald-950/50 border-emerald-800' if match|float >= 50 else 'text-amber-300 bg-amber-950/50 border-amber-800' }}">{{ match|float|round|int }}%</span>
+  {% else %}<span class="text-slate-400 text-xs">—</span>{% endif %}
 </td>
-<td class="p-2.5 align-top">
-  <div class="font-semibold text-slate-200 line-clamp-2 break-words">
+<td class="p-4">
+  <div class="font-semibold text-white break-words">
     <a class="hover:text-emerald-300 hover:underline" href="/applications/{{ r.application_id }}">{{ r.title or "—" }}</a>
   </div>
-  <div class="text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-2">
+  <div class="text-xs text-slate-300 mt-1 flex flex-wrap items-center gap-2">
     <span>{{ r.company or "—" }}</span>
-    <span class="px-2 py-0.5 rounded text-[11px] border font-mono {{ 'text-emerald-300 border-emerald-900 bg-emerald-950/40' if r.effective_posted_at else 'text-slate-500 border-slate-800' }}">
-      Posted: {{ r.effective_posted_at.strftime("%m/%d/%Y") if r.effective_posted_at and r.effective_posted_at.strftime is defined else (r.effective_posted_at or "—") }}
-    </span>
+    <span class="px-2 py-0.5 rounded text-[11px] border font-mono ml-auto {{ 'text-sky-200 border-sky-800 bg-sky-950/60' if r.effective_posted_at else 'text-slate-400 border-white/10' }}">Posted: {{ r.effective_posted_at.strftime("%m-%d-%y") if r.effective_posted_at and r.effective_posted_at.strftime is defined else (r.effective_posted_at or "—") }}</span>
     {% if r.known_sponsorship == "no" or r.blocked_until %}
-    <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-red-950/50 text-red-300 border border-red-900/60" title="{{ r.block_reason or 'Company flagged: no sponsorship' }}">🚫 No sponsorship</span>
+    <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-red-950/60 text-red-200 border border-red-800/60" title="{{ r.block_reason or 'Company flagged: no sponsorship' }}">🚫 No sponsorship</span>
     {% elif r.known_sponsorship == "yes" %}
-    <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-950/50 text-emerald-300 border border-emerald-900/60">✓ Sponsors</span>
+    <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-950/60 text-emerald-200 border border-emerald-800/60">✓ Sponsors</span>
     {% endif %}
   </div>
-</td>
-<td class="p-2.5 align-top text-xs space-y-1">
-  <div class="text-slate-300 font-medium">{{ r.location_raw or "—" }}</div>
-  {% set type = r.workplace_type or r.employment_type %}
-  {% if type %}<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">{{ type }}</span>{% endif %}
-  {% if kind == "jobs" and r.salary_min %}
-  <div class="text-slate-400">${{ r.salary_min|float|round|int }}{% if r.salary_max %}–${{ r.salary_max|float|round|int }}{% endif %}{% if r.salary_period %}/{{ "hr" if r.salary_period == "hour" else "yr" }}{% endif %}</div>
-  {% endif %}
-</td>
-<td class="p-2.5 align-top text-xs">{{ r.status }}{% if r.needs_human_reason %} <span class="text-amber-400">({{ r.needs_human_reason }})</span>{% endif %}</td>
-<td class="p-2.5 align-top text-xs">{{ (r.applicant_count if r.applicant_count is not none else "—") if kind == "jobs" else (r.author_name or "—") }}</td>
-<td class="p-2.5 align-top text-xs space-y-1">
-  {% set email = r.recruiter_email if kind == "jobs" else r.contact_email %}
-  <div class="break-all">{{ email or "—" }}</div>
-  {% if r.outreach_sent_at or r.outreach_status == "sent" %}
-  <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-950/50 text-emerald-300 border border-emerald-900/60">✉ Sent{% if r.outreach_sent_at %} {{ r.outreach_sent_at.strftime("%m/%d %H:%M") if r.outreach_sent_at.strftime is defined else r.outreach_sent_at }}{% endif %}</span>
-  {% elif r.outreach_status %}
-  <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-950/50 text-amber-300 border border-amber-900/60">✉ {{ r.outreach_status }}</span>
-  {% else %}
-  <span class="text-slate-500 text-[11px]">✉ none</span>
-  {% endif %}
-</td>
-</tr>
-<tr class="bg-slate-900/60">
-<td colspan="6" class="px-2.5 pb-2.5 pt-0">
-  <details>
-    <summary class="cursor-pointer text-xs text-emerald-300 hover:underline select-none">{{ "Job description" if kind == "jobs" else "Post" }} ▸ expand</summary>
-    <pre class="text-xs text-slate-300 whitespace-pre-wrap break-words mt-2 max-h-96 overflow-auto bg-slate-950/60 border border-slate-800 rounded-lg p-3">{{ r.description or "No description captured." }}</pre>
+  <div class="mt-3 rounded-lg border border-white/10 p-3 text-xs italic text-slate-200 dj-glass-subtile">
+    💡 AI: "{{ r.ai_insight or ('Pending AI evaluation…' if r.status == 'scraped' else 'Gate: ' ~ r.status) }}"
+  </div>
+  <details class="mt-2 rounded-lg border border-white/10 dj-glass-subtile">
+    <summary class="cursor-pointer px-3 py-2.5 text-xs font-semibold text-slate-100 select-none">▶ 📄 {{ "Job description" if kind == "jobs" else "Post" }}</summary>
+    <pre class="text-xs text-slate-200 whitespace-pre-wrap break-words max-h-96 overflow-auto px-3 pb-3">{{ r.description or "No description captured." }}</pre>
   </details>
+  <details class="mt-2 rounded-lg border border-white/10 dj-glass-subtile">
+    <summary class="cursor-pointer px-3 py-2.5 text-xs font-semibold text-slate-100 select-none">▶ 📝 Personal Notes</summary>
+    <div class="text-xs text-slate-300 px-3 pb-3">{{ r.personal_notes or "No notes yet." }}</div>
+  </details>
+  <div class="text-[11px] text-slate-400 mt-2 font-mono break-all">ID: {{ r.source_job_id if kind == "jobs" and r.source_job_id else r.application_id }}</div>
+</td>
+<td class="p-4 text-xs">
+  <div class="text-slate-100 font-medium">{{ r.location_raw or "—" }}</div>
+  <div class="mt-2 flex flex-col items-start gap-1.5">
+    {% set type = r.workplace_type or r.employment_type %}
+    <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800/80 text-slate-200 border border-white/10">{{ type or "Unknown" }}</span>
+    <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800/80 text-slate-200 border border-white/10">Status: {{ r.status }}</span>
+    <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800/80 text-slate-200 border border-white/10 uppercase">{{ r.source if kind == "jobs" and r.source else "LINKEDIN FEED" }}</span>
+    {% if kind == "jobs" and r.applicant_count is not none %}<span class="text-slate-300">{{ r.applicant_count }} applicants</span>{% endif %}
+    {% if kind == "feed" and r.author_name %}<span class="text-slate-300">{{ r.author_name }}</span>{% endif %}
+    {% if kind == "jobs" and r.salary_min %}<span class="text-slate-300">${{ r.salary_min|float|round|int }}{% if r.salary_max %}–${{ r.salary_max|float|round|int }}{% endif %}{% if r.salary_period %}/{{ "hr" if r.salary_period == "hour" else "yr" }}{% endif %}</span>{% endif %}
+  </div>
+</td>
+<td class="p-4 text-xs">
+  {% if r.missing_skills %}
+  <div class="flex flex-wrap gap-1.5">
+    {% for s in r.missing_skills %}<span class="px-2 py-0.5 rounded text-[11px] bg-red-950/60 text-red-200 border border-red-900/60">{{ s }}</span>{% endfor %}
+  </div>
+  {% elif match is not none and match != "" %}<span class="text-slate-400">None! Perfect match.</span>
+  {% else %}<span class="text-slate-400">Pending evaluation.</span>{% endif %}
+  <div class="mt-3 space-y-1">
+    <div class="break-all text-slate-200">{{ email or "—" }}</div>
+    {% if r.outreach_sent_at or r.outreach_status == "sent" %}
+    <span class="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-950/60 text-emerald-200 border border-emerald-800/60">✉ Sent{% if r.outreach_sent_at %} {{ r.outreach_sent_at.strftime("%m/%d %H:%M") if r.outreach_sent_at.strftime is defined else r.outreach_sent_at }}{% endif %}</span>
+    {% elif r.outreach_status %}
+    <span class="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-950/60 text-amber-200 border border-amber-800/60">✉ {{ r.outreach_status }}</span>
+    {% else %}<span class="text-slate-400 text-[11px]">✉ none</span>{% endif %}
+  </div>
+</td>
+<td class="p-4">
+  <div class="flex flex-col gap-2">
+    {% if src_url %}<a href="{{ src_url }}" target="_blank" rel="noopener" class="dj-color-glass bg-blue-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">📍 {{ r.location_raw or "Source" }} ↗</a>{% endif %}
+    <span class="dj-color-glass {{ state_colors.get(r.status, 'bg-slate-600') }} text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">{{ state_labels.get(r.status, r.status) }}</span>
+    {% if r.outreach_sent_at or r.outreach_status == "sent" %}
+    <span class="dj-color-glass bg-violet-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">✉ Emailed{% if r.outreach_sent_at %} {{ r.outreach_sent_at.strftime("%m/%d %H:%M") if r.outreach_sent_at.strftime is defined else r.outreach_sent_at }}{% endif %}</span>
+    {% elif email %}
+    <span class="dj-color-glass bg-slate-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">✉ Not emailed</span>
+    {% endif %}
+    {% if r.submitted_at %}<span class="text-[11px] text-slate-300 text-center">Applied {{ r.submitted_at.strftime("%m/%d %H:%M") if r.submitted_at.strftime is defined else r.submitted_at }}</span>{% endif %}
+    {% if r.needs_human_reason %}<span class="text-[11px] text-amber-300 text-center">{{ r.needs_human_reason }}</span>{% endif %}
+  </div>
 </td>
 </tr>
 {% else %}
-<tr><td colspan="6" class="p-6 text-center text-slate-500">Nothing scraped for this date yet.</td></tr>
+<tr><td colspan="5" class="p-6 text-center text-slate-300">Nothing scraped for this date yet.</td></tr>
 {% endfor %}
 </tbody></table>
 </div></div>

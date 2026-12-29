@@ -2,18 +2,42 @@
 <html lang="en"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{% block title %}Ops{% endblock %} — Private Ops</title>
-<script src="https://cdn.tailwindcss.com"></script></head>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+/* Glass tiles over wallpaper — jobs.sriomkar.com foggy glass vars. */
+body{--dj-glass-bg:rgba(15,23,42,.44);--dj-glass-bg-hover:rgba(30,41,59,.56);
+--dj-glass-sub-bg:rgba(2,6,23,.34);--dj-glass-border:rgba(255,255,255,.16);
+--dj-glass-sub-border:rgba(255,255,255,.12);--dj-glass-blur:blur(24px) saturate(1.55);
+--dj-glass-sub-blur:blur(14px) saturate(1.35);
+--dj-glass-shadow:0 20px 44px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.18);
+--dj-glass-head-bg:rgba(15,23,42,.52);--dj-color-alpha:.72}
+.dj-glass-tile{background-color:var(--dj-glass-bg);border-color:var(--dj-glass-border);backdrop-filter:var(--dj-glass-blur);-webkit-backdrop-filter:var(--dj-glass-blur);box-shadow:var(--dj-glass-shadow)}
+.dj-glass-subtile{background-color:var(--dj-glass-sub-bg);border-color:var(--dj-glass-sub-border);backdrop-filter:var(--dj-glass-sub-blur);-webkit-backdrop-filter:var(--dj-glass-sub-blur);box-shadow:inset 0 1px 0 rgba(255,255,255,.10)}
+.dj-glass-head{background-color:var(--dj-glass-head-bg);backdrop-filter:var(--dj-glass-sub-blur);-webkit-backdrop-filter:var(--dj-glass-sub-blur)}
+.dj-glass-row:hover{background-color:var(--dj-glass-bg-hover)}
+.dj-color-glass{backdrop-filter:blur(16px) saturate(1.4);-webkit-backdrop-filter:blur(16px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 8px 20px rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.18)}
+.dj-color-glass.bg-emerald-600{background-color:rgba(5,150,105,var(--dj-color-alpha));border-color:rgba(52,211,153,.38)}
+.dj-color-glass.bg-violet-600{background-color:rgba(124,58,237,var(--dj-color-alpha));border-color:rgba(167,139,250,.38)}
+.dj-color-glass.bg-blue-600{background-color:rgba(37,99,235,var(--dj-color-alpha));border-color:rgba(96,165,250,.38)}
+.dj-color-glass.bg-amber-600{background-color:rgba(217,119,6,var(--dj-color-alpha));border-color:rgba(251,191,36,.38)}
+.dj-color-glass.bg-red-600{background-color:rgba(220,38,38,var(--dj-color-alpha));border-color:rgba(248,113,113,.38)}
+.dj-color-glass.bg-slate-600{background-color:rgba(71,85,105,var(--dj-color-alpha));border-color:rgba(148,163,184,.38)}
+details>summary{list-style:none}details>summary::-webkit-details-marker{display:none}
+</style></head>
 <body class="bg-slate-950 text-slate-100 font-sans min-h-screen">
-<nav class="border-b border-slate-800 bg-slate-900/70 backdrop-blur px-6 py-3 flex flex-wrap gap-4 items-center text-sm">
+<div class="fixed inset-0 pointer-events-none z-0 overflow-hidden bg-slate-950">
+  <img src="https://jobs.sriomkar.com/static/lockscreen-bg.webp" alt="" aria-hidden="true" class="absolute inset-0 w-full h-full object-cover opacity-90">
+  <div class="absolute inset-0" style="background:radial-gradient(circle at top center,rgba(2,6,23,.16),rgba(2,6,23,.44) 72%,rgba(2,6,23,.60))"></div>
+</div>
+<div class="relative z-10">
+<nav class="border-b border-white/10 px-6 py-3 flex flex-wrap gap-4 items-center text-sm dj-glass-head">
   <span class="font-bold text-emerald-400">🔒 Ops</span>
   <a class="hover:text-emerald-300" href="/">Today</a>
   <a class="hover:text-emerald-300" href="/queue/jobs">Formal jobs</a>
   <a class="hover:text-emerald-300" href="/queue/feed">Feed posts</a>
   <a class="hover:text-emerald-300" href="/needs-human">Needs Human</a>
   <a class="hover:text-emerald-300" href="/agents">Agents</a>
-  <form method="post" action="/logout" class="ml-auto">
-    <button class="text-slate-400 hover:text-slate-200">Log out</button>
-  </form>
+  <form method="post" action="/logout" class="ml-auto"><button class="text-slate-300 hover:text-white">Log out</button></form>
 </nav>
-<main class="p-6 max-w-7xl mx-auto">{% block body %}{% endblock %}</main>
-</body></html>
+<main class="p-6 max-w-[1400px] mx-auto">{% block body %}{% endblock %}</main>
+</div></body></html>
