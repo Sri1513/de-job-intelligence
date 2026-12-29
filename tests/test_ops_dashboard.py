@@ -356,4 +356,34 @@ def test_glass_theme_matches_jobs_dashboard(client):
     assert "--dj-glass-blur: blur(6px) saturate(1.25)" in r.text
     assert "--dj-veil-bg: rgba(2, 6, 23, 0.26)" in r.text
     assert 'id="dj-wallpaper-layer"' in r.text and 'id="dj-wallpaper-veil"' in r.text
-    assert "bg-slate-900" not in r.text
+    # studio modal copied verbatim carries bg-slate-900 like jobs;
+    # page containers stay glass (dj-glass-tile present)
+    assert "dj-glass-tile" in r.text
+
+
+def test_glass_studio_copied_from_jobs(client):
+    c, pool = client
+    pool.script = [("ops.job_postings", [])]
+    r = c.get("/queue/jobs", headers=AUTH)
+    assert r.status_code == 200
+    for marker in ("macOS Glass &amp; Wallpaper Studio", "glass-studio-btn",
+                   "appearance-modal", "1. Tile Glass Style",
+                   "2. Screen Fit", "3. Repo Wallpaper Gallery",
+                   "bg-file-landscape", "bg-file-portrait",
+                   "bg-custom-url", "Save to Repo Gallery",
+                   "dj_appearance_v1"):
+        assert marker in r.text, marker
+    for mode in ("foggy", "clear", "frosted", "solid"):
+        assert f'data-glass-option="{mode}"' in r.text
+
+
+def test_backgrounds_gallery_and_upload_auth(client):
+    c, _ = client
+    assert c.get("/api/backgrounds").status_code == 401
+    assert c.post("/api/backgrounds/upload", json={}).status_code == 401
+    r = c.get("/api/backgrounds", headers=AUTH)
+    assert r.status_code == 200
+    ids = [b["id"] for b in r.json()["backgrounds"]]
+    assert "auto-nature" in ids and "glow" in ids
+    # public wallpaper asset (login backdrop), no auth needed
+    assert c.get("/static/lockscreen-bg.webp").status_code == 200

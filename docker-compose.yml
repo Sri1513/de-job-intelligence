@@ -90,6 +90,7 @@ services:
       - ./data/screenshots:/app/data/screenshots:ro
       - ./logs:/app/logs
       - ./config:/app/config:ro
+      - ./src/dashboard/static/backgrounds:/app/src/dashboard/static/backgrounds
     restart: unless-stopped
   
   # Day 5: private ops dashboard (ops.sriomkar.com). Separate
@@ -110,6 +111,7 @@ services:
       # Hash-verified resume downloads; read-only, host dir must
       # exist before deploy (private/artifacts, mode 700).
       - ./private/artifacts:/app/private/artifacts:ro
+      - ./src/dashboard/static/backgrounds:/app/src/dashboard/static/backgrounds
     restart: unless-stopped
 
   apply-worker:

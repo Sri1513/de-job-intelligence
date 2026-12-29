@@ -170,7 +170,7 @@
 <!-- Orientation & Resolution-Aware Wallpaper Backdrop Layer (jobs dashboard) -->
 <div id="dj-wallpaper-layer" class="fixed inset-0 pointer-events-none z-0 overflow-hidden bg-slate-950">
     <img id="dj-wallpaper-backdrop" alt="" aria-hidden="true" class="hidden absolute inset-0 w-full h-full object-cover scale-110 blur-3xl opacity-55 transition-opacity duration-500">
-    <img id="dj-wallpaper-img" src="https://jobs.sriomkar.com/static/lockscreen-bg.webp" alt="" aria-hidden="true" class="absolute inset-0 w-full h-full object-cover opacity-90 transition-all duration-500">
+    <img id="dj-wallpaper-img" src="/static/lockscreen-bg.webp" alt="" aria-hidden="true" class="absolute inset-0 w-full h-full object-cover opacity-90 transition-all duration-500">
     <div id="dj-wallpaper-veil" class="absolute inset-0 transition-all duration-300"></div>
 </div>
 <div class="relative z-10">
@@ -181,7 +181,548 @@
   <a class="hover:text-emerald-300" href="/queue/feed">Feed posts</a>
   <a class="hover:text-emerald-300" href="/needs-human">Needs Human</a>
   <a class="hover:text-emerald-300" href="/agents">Agents</a>
-  <form method="post" action="/logout" class="ml-auto"><button class="text-slate-300 hover:text-white">Log out</button></form>
+                  <button type="button" id="glass-studio-btn" onclick="openAppearanceModal()" class="px-4 py-2 rounded-lg font-semibold text-sm transition-colors bg-slate-800 text-slate-200 border border-slate-700 hover:text-white hover:border-emerald-500/60 flex items-center gap-2 dj-glass-tile" title="Customize macOS Glass &amp; Wallpaper Gallery">
+                    🎨 Glass &amp; Wallpaper
+                </button>
+  <form method="post" action="/logout"><button class="text-slate-300 hover:text-white">Log out</button></form>
 </nav>
 <main class="p-6 max-w-[1400px] mx-auto">{% block body %}{% endblock %}</main>
-</div></body></html>
+</div>
+    <!-- 🎨 macOS Glass & Orientation-Aware Wallpaper Studio Modal -->
+    <div id="appearance-modal" class="fixed inset-0 bg-black/65 backdrop-blur-md hidden items-center justify-center p-4 z-50" onclick="if (event.target === this) closeAppearanceModal()">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl relative dj-glass-tile">
+            <div class="flex justify-between items-center mb-4 border-b border-slate-800/70 pb-3">
+                <div>
+                    <h3 class="text-lg font-bold text-emerald-400">🎨 macOS Glass &amp; Wallpaper Studio</h3>
+                    <p class="text-xs text-slate-400">Keep every tile color intact — customize glass transparency &amp; orientation-responsive photos.</p>
+                </div>
+                <button type="button" onclick="closeAppearanceModal()" class="text-slate-400 hover:text-white text-xl font-bold px-2">&times;</button>
+            </div>
+
+            <!-- 1. macOS Glass Modes -->
+            <div class="mb-5">
+                <div class="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">1. Tile Glass Style</div>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <button type="button" data-glass-option="foggy" onclick="setGlassMode('foggy')" class="dj-glass-option p-2.5 rounded-xl border border-slate-700 text-left text-xs transition-all dj-glass-subtile">
+                        <div class="font-semibold text-slate-100">🌫️ Foggy Glass</div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">macOS frosted blur</div>
+                    </button>
+                    <button type="button" data-glass-option="clear" onclick="setGlassMode('clear')" class="dj-glass-option p-2.5 rounded-xl border border-slate-700 text-left text-xs transition-all dj-glass-subtile">
+                        <div class="font-semibold text-slate-100">🫧 Transparent Glass</div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">Crystal liquid glass</div>
+                    </button>
+                    <button type="button" data-glass-option="frosted" onclick="setGlassMode('frosted')" class="dj-glass-option p-2.5 rounded-xl border border-slate-700 text-left text-xs transition-all dj-glass-subtile">
+                        <div class="font-semibold text-slate-100">🕶️ Frosted Dark</div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">High-contrast smoked</div>
+                    </button>
+                    <button type="button" data-glass-option="solid" onclick="setGlassMode('solid')" class="dj-glass-option p-2.5 rounded-xl border border-slate-700 text-left text-xs transition-all dj-glass-subtile">
+                        <div class="font-semibold text-slate-100">🧱 Classic Solid</div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">Original opaque tiles</div>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 2. Screen Resolution & Orientation Fit -->
+            <div class="mb-5">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-300">2. Screen Fit &amp; Orientation</span>
+                    <span id="appearance-viewport-badge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-950/70 border border-slate-700 text-emerald-300 dj-glass-subtile">Detecting resolution...</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" data-fit-option="cover" onclick="setWallpaperFit('cover')" class="dj-fit-option p-2.5 rounded-xl border border-slate-700 text-left text-xs transition-all dj-glass-subtile">
+                        <div class="font-semibold text-slate-100">📐 Auto-Fill Screen (Cover)</div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">Switches H/V photo to fill current aspect ratio</div>
+                    </button>
+                    <button type="button" data-fit-option="contain" onclick="setWallpaperFit('contain')" class="dj-fit-option p-2.5 rounded-xl border border-slate-700 text-left text-xs transition-all dj-glass-subtile">
+                        <div class="font-semibold text-slate-100">🖼️ Fit Full Photo (Contain)</div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">Never crops photo; adds ambient glass backdrop</div>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 3. Repo Photo Gallery -->
+            <div class="mb-5">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-300">3. Repo Wallpaper Gallery</span>
+                    <button type="button" onclick="loadWallpaperGallery(true)" class="text-[11px] text-emerald-400 hover:text-emerald-300">↻ Refresh Gallery</button>
+                </div>
+                <div id="bg-gallery-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto pr-1">
+                    <div class="col-span-full text-xs text-slate-400 py-4 text-center">Loading gallery...</div>
+                </div>
+            </div>
+
+            <!-- 4. Custom Upload / Local Orientation Pickers / URL -->
+            <div class="border-t border-slate-800/70 pt-4 space-y-4">
+                <div class="text-xs font-semibold uppercase tracking-wider text-slate-300">4. Use Your Own Photos (Horizontal &amp; Vertical)</div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label class="block p-3 rounded-xl border border-dashed border-slate-700 hover:border-emerald-500/60 cursor-pointer text-xs dj-glass-subtile">
+                        <div class="font-semibold text-slate-200">🖥️ Pick Horizontal / All Screens</div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">Saved instantly in your browser</div>
+                        <input id="bg-file-landscape" type="file" accept="image/jpeg,image/png,image/webp,image/*" class="hidden">
+                    </label>
+                    <label class="block p-3 rounded-xl border border-dashed border-slate-700 hover:border-cyan-500/60 cursor-pointer text-xs dj-glass-subtile">
+                        <div class="font-semibold text-slate-200">📱 Pick Vertical Screen Photo</div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">Auto-activates on portrait screens</div>
+                        <input id="bg-file-portrait" type="file" accept="image/jpeg,image/png,image/webp,image/*" class="hidden">
+                    </label>
+                </div>
+
+                <div class="flex gap-2">
+                    <input id="bg-custom-url" type="url" placeholder="https://example.com/your-wallpaper.jpg" class="flex-1 bg-slate-950 p-2 rounded-lg border border-slate-800 text-slate-200 text-xs outline-none focus:border-emerald-500 dj-glass-subtile">
+                    <button type="button" onclick="applyCustomWallpaperUrl()" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 dj-glass-subtile">Apply URL</button>
+                </div>
+
+                <!-- Token-gated Repo Gallery Upload -->
+                <div class="p-3 rounded-xl border border-slate-800 dj-glass-subtile space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-semibold text-slate-200">☁️ Save Photo to Repo Gallery (<code class="text-emerald-400">/static/backgrounds/</code>)</span>
+                        <span id="bg-upload-auth-hint" class="text-[11px] text-slate-400">Admin token required</span>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input id="bg-upload-name" type="text" placeholder="Photo name (e.g. tahoe-peaks)" class="bg-slate-950 p-2 rounded-lg border border-slate-800 text-slate-200 text-xs outline-none dj-glass-subtile">
+                        <select id="bg-upload-orientation" class="bg-slate-950 p-2 rounded-lg border border-slate-800 text-slate-200 text-xs outline-none dj-glass-subtile">
+                            <option value="landscape">Horizontal (-landscape)</option>
+                            <option value="portrait">Vertical (-portrait)</option>
+                            <option value="auto">Both / Standalone</option>
+                        </select>
+                        <input id="bg-upload-file" type="file" accept="image/jpeg,image/png,image/webp" class="text-[11px] text-slate-300 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700">
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                        <span id="bg-upload-status" class="text-[11px] text-slate-400">Use identical name with Horizontal &amp; Vertical to auto-pair screens.</span>
+                        <button type="button" id="bg-upload-submit" onclick="uploadWallpaperToRepo()" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold dj-color-glass shrink-0">Save to Repo Gallery</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+<script>
+        // Ops auth is the signed session cookie (auth wall), not the jobs
+        // dashboard bearer token: djWrite shim keeps studio JS verbatim.
+        window.djWrite = function (url, body) {
+            return fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body === undefined ? {} : body)});
+        };
+        window.djIsLoggedIn = function () { return true; };
+    </script>
+    <script>
+        (function () {
+            'use strict';
+            const STORAGE_KEY = 'dj_appearance_v1';
+            const VALID_GLASS_MODES = ['foggy', 'clear', 'frosted', 'solid'];
+            const VALID_FITS = ['cover', 'contain'];
+            const DEFAULTS = {
+                glassMode: 'foggy',
+                wallpaperId: 'auto-nature',
+                wallpaperFit: 'cover',
+                landscapeUrl: '/static/lockscreen-bg.webp',
+                portraitUrl: '/static/lockscreen-bg-forest.jpg',
+                customUrl: '',
+            };
+
+            let state = loadState();
+            let galleryItems = [];
+
+            function loadState() {
+                try {
+                    const raw = localStorage.getItem(STORAGE_KEY);
+                    if (!raw) return Object.assign({}, DEFAULTS);
+                    const parsed = JSON.parse(raw);
+                    return {
+                        glassMode: VALID_GLASS_MODES.includes(parsed.glassMode) ? parsed.glassMode : DEFAULTS.glassMode,
+                        wallpaperId: typeof parsed.wallpaperId === 'string' && parsed.wallpaperId ? parsed.wallpaperId : DEFAULTS.wallpaperId,
+                        wallpaperFit: VALID_FITS.includes(parsed.wallpaperFit) ? parsed.wallpaperFit : DEFAULTS.wallpaperFit,
+                        landscapeUrl: typeof parsed.landscapeUrl === 'string' ? parsed.landscapeUrl : DEFAULTS.landscapeUrl,
+                        portraitUrl: typeof parsed.portraitUrl === 'string' ? parsed.portraitUrl : DEFAULTS.portraitUrl,
+                        customUrl: typeof parsed.customUrl === 'string' ? parsed.customUrl : '',
+                    };
+                } catch (e) {
+                    return Object.assign({}, DEFAULTS);
+                }
+            }
+
+            function saveState() {
+                try {
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                    return true;
+                } catch (e) {
+                    return false;
+                }
+            }
+
+            function isPortraitViewport() {
+                try {
+                    if (window.matchMedia && window.matchMedia('(orientation: portrait)').matches) {
+                        return true;
+                    }
+                } catch (e) {}
+                return window.innerHeight > window.innerWidth;
+            }
+
+            function resolveWallpaperSrc() {
+                if (state.wallpaperId === 'none') return '';
+                if (isPortraitViewport()) {
+                    return state.portraitUrl || state.landscapeUrl || state.customUrl || '';
+                }
+                return state.landscapeUrl || state.portraitUrl || state.customUrl || '';
+            }
+
+            function updateGlassButtons() {
+                document.querySelectorAll('[data-glass-option]').forEach((btn) => {
+                    const active = btn.getAttribute('data-glass-option') === state.glassMode;
+                    btn.classList.toggle('border-emerald-400', active);
+                    btn.classList.toggle('ring-1', active);
+                    btn.classList.toggle('ring-emerald-400/50', active);
+                    btn.classList.toggle('border-slate-700', !active);
+                });
+            }
+
+            function updateFitButtons() {
+                document.querySelectorAll('[data-fit-option]').forEach((btn) => {
+                    const active = btn.getAttribute('data-fit-option') === state.wallpaperFit;
+                    btn.classList.toggle('border-emerald-400', active);
+                    btn.classList.toggle('ring-1', active);
+                    btn.classList.toggle('ring-emerald-400/50', active);
+                    btn.classList.toggle('border-slate-700', !active);
+                });
+            }
+
+            function applyGlassMode() {
+                document.body.setAttribute('data-glass', state.glassMode);
+                updateGlassButtons();
+            }
+
+            function applyWallpaperAndFit() {
+                const portrait = isPortraitViewport();
+                const badge = document.getElementById('appearance-viewport-badge');
+                if (badge) {
+                    const modeLabel = portrait ? 'Vertical (Portrait)' : 'Horizontal (Landscape)';
+                    badge.textContent = `${window.innerWidth} × ${window.innerHeight} • ${modeLabel}`;
+                }
+
+                const img = document.getElementById('dj-wallpaper-img');
+                const backdrop = document.getElementById('dj-wallpaper-backdrop');
+                if (!img || !backdrop) return;
+
+                const src = resolveWallpaperSrc();
+                if (!src) {
+                    img.classList.add('hidden');
+                    img.removeAttribute('src');
+                    backdrop.classList.add('hidden');
+                    backdrop.removeAttribute('src');
+                    updateFitButtons();
+                    return;
+                }
+
+                img.classList.remove('hidden');
+                if (img.getAttribute('src') !== src) {
+                    img.setAttribute('src', src);
+                }
+
+                if (state.wallpaperFit === 'contain') {
+                    img.classList.remove('object-cover');
+                    img.classList.add('object-contain');
+                    backdrop.classList.remove('hidden');
+                    if (backdrop.getAttribute('src') !== src) {
+                        backdrop.setAttribute('src', src);
+                    }
+                } else {
+                    img.classList.remove('object-contain');
+                    img.classList.add('object-cover');
+                    backdrop.classList.add('hidden');
+                }
+                updateFitButtons();
+            }
+
+            function selectGalleryPreset(item) {
+                state.wallpaperId = item.id;
+                state.landscapeUrl = item.landscape_url || item.url || '';
+                state.portraitUrl = item.portrait_url || item.url || state.landscapeUrl;
+                state.customUrl = '';
+                saveState();
+                applyWallpaperAndFit();
+                renderGalleryGrid();
+            }
+
+            function renderGalleryGrid() {
+                const grid = document.getElementById('bg-gallery-grid');
+                if (!grid) return;
+                grid.innerHTML = '';
+
+                const portrait = isPortraitViewport();
+
+                const noneBtn = document.createElement('button');
+                noneBtn.type = 'button';
+                const noneActive = state.wallpaperId === 'none';
+                noneBtn.className = 'group relative rounded-xl overflow-hidden border text-left transition-all dj-glass-subtile ' +
+                    (noneActive ? 'border-emerald-400 ring-1 ring-emerald-400/60' : 'border-slate-700 hover:border-slate-500');
+                const noneBox = document.createElement('div');
+                noneBox.className = 'h-20 w-full bg-slate-950 flex items-center justify-center text-xs text-slate-400 font-semibold';
+                noneBox.textContent = 'Solid Dark Slate';
+                const noneCap = document.createElement('div');
+                noneCap.className = 'px-2.5 py-1.5 text-[11px] font-medium text-slate-200 truncate';
+                noneCap.textContent = 'None (Minimal Dark)';
+                noneBtn.appendChild(noneBox);
+                noneBtn.appendChild(noneCap);
+                noneBtn.addEventListener('click', () => {
+                    state.wallpaperId = 'none';
+                    saveState();
+                    applyWallpaperAndFit();
+                    renderGalleryGrid();
+                });
+                grid.appendChild(noneBtn);
+
+                galleryItems.forEach((item) => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    const isActive = state.wallpaperId === item.id;
+                    btn.className = 'group relative rounded-xl overflow-hidden border text-left transition-all dj-glass-subtile ' +
+                        (isActive ? 'border-emerald-400 ring-1 ring-emerald-400/60' : 'border-slate-700 hover:border-slate-500');
+
+                    const thumb = document.createElement('img');
+                    thumb.src = portrait
+                        ? (item.portrait_url || item.landscape_url || item.url)
+                        : (item.landscape_url || item.portrait_url || item.url);
+                    thumb.alt = item.name || 'Wallpaper';
+                    thumb.loading = 'lazy';
+                    thumb.className = 'h-20 w-full object-cover group-hover:scale-105 transition-transform duration-300';
+
+                    const badge = document.createElement('span');
+                    badge.className = 'absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-semibold text-slate-200 backdrop-blur-sm';
+                    if (item.landscape_url && item.portrait_url && item.landscape_url !== item.portrait_url) {
+                        badge.textContent = 'H/V Auto';
+                    } else if (item.orientation === 'portrait') {
+                        badge.textContent = 'Vertical';
+                    } else {
+                        badge.textContent = item.builtin ? 'Built-in' : 'Repo';
+                    }
+
+                    const cap = document.createElement('div');
+                    cap.className = 'px-2.5 py-1.5 text-[11px] font-medium text-slate-200 truncate';
+                    cap.textContent = item.name || item.id;
+
+                    btn.appendChild(thumb);
+                    btn.appendChild(badge);
+                    btn.appendChild(cap);
+                    btn.addEventListener('click', () => selectGalleryPreset(item));
+                    grid.appendChild(btn);
+                });
+            }
+
+            async function loadWallpaperGallery(forceRefresh) {
+                if (galleryItems.length > 0 && !forceRefresh) {
+                    renderGalleryGrid();
+                    return;
+                }
+                try {
+                    const res = await fetch('/api/backgrounds');
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    galleryItems = Array.isArray(data.backgrounds) ? data.backgrounds : [];
+
+                    // Sync active preset URLs if paired -portrait / -landscape images exist in repo
+                    const activeMatch = galleryItems.find((item) => item.id === state.wallpaperId);
+                    if (activeMatch) {
+                        state.landscapeUrl = activeMatch.landscape_url || activeMatch.url || state.landscapeUrl;
+                        state.portraitUrl = activeMatch.portrait_url || activeMatch.url || state.portraitUrl;
+                        applyWallpaperAndFit();
+                    }
+                    renderGalleryGrid();
+                } catch (e) {
+                    const grid = document.getElementById('bg-gallery-grid');
+                    if (grid && galleryItems.length === 0) {
+                        grid.innerHTML = '<div class="col-span-full text-xs text-rose-300 py-3 text-center">Unable to load gallery presets.</div>';
+                    }
+                }
+            }
+
+            function readFileAsDataUrl(file) {
+                return new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(String(reader.result || ''));
+                    reader.onerror = () => reject(new Error('Failed to read selected file.'));
+                    reader.readAsDataURL(file);
+                });
+            }
+
+            async function handleLocalFilePick(file, orientation) {
+                if (!file) return;
+                const statusEl = document.getElementById('bg-upload-status');
+                try {
+                    const dataUrl = await readFileAsDataUrl(file);
+                    state.wallpaperId = 'local-custom';
+                    if (orientation === 'portrait') {
+                        state.portraitUrl = dataUrl;
+                        if (!state.landscapeUrl) state.landscapeUrl = dataUrl;
+                    } else {
+                        state.landscapeUrl = dataUrl;
+                        if (!state.portraitUrl || state.portraitUrl === DEFAULTS.portraitUrl) {
+                            state.portraitUrl = dataUrl;
+                        }
+                    }
+                    const persisted = saveState();
+                    applyWallpaperAndFit();
+                    renderGalleryGrid();
+                    if (statusEl) {
+                        statusEl.textContent = persisted
+                            ? `Applied local ${orientation} wallpaper and saved in browser!`
+                            : 'Applied for this session (photo exceeds browser storage; use Save to Repo Gallery to persist).';
+                    }
+                } catch (err) {
+                    if (statusEl) statusEl.textContent = 'Could not read image file.';
+                }
+            }
+
+            function updateUploadAuthHint() {
+                const hint = document.getElementById('bg-upload-auth-hint');
+                if (!hint) return;
+                const loggedIn = typeof window.djIsLoggedIn === 'function' && window.djIsLoggedIn();
+                hint.textContent = loggedIn ? 'Unlocked — saves to repo gallery' : 'Log in (top-right) to upload to repo';
+                hint.className = loggedIn ? 'text-[11px] text-emerald-400' : 'text-[11px] text-amber-300';
+            }
+
+            window.openAppearanceModal = function () {
+                const modal = document.getElementById('appearance-modal');
+                if (!modal) return;
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+                updateGlassButtons();
+                updateFitButtons();
+                updateUploadAuthHint();
+                applyWallpaperAndFit();
+                loadWallpaperGallery(false);
+            };
+
+            window.closeAppearanceModal = function () {
+                const modal = document.getElementById('appearance-modal');
+                if (!modal) return;
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            };
+
+            window.setGlassMode = function (mode) {
+                if (!VALID_GLASS_MODES.includes(mode)) return;
+                state.glassMode = mode;
+                saveState();
+                applyGlassMode();
+            };
+
+            window.setWallpaperFit = function (fit) {
+                if (!VALID_FITS.includes(fit)) return;
+                state.wallpaperFit = fit;
+                saveState();
+                applyWallpaperAndFit();
+            };
+
+            window.loadWallpaperGallery = loadWallpaperGallery;
+
+            window.applyCustomWallpaperUrl = function () {
+                const urlInput = document.getElementById('bg-custom-url');
+                const statusEl = document.getElementById('bg-upload-status');
+                const rawUrl = (urlInput ? urlInput.value : '').trim();
+                if (!/^https?:\/\//i.test(rawUrl)) {
+                    if (statusEl) statusEl.textContent = 'Enter a valid http:// or https:// image URL.';
+                    return;
+                }
+                state.wallpaperId = 'custom-url';
+                state.customUrl = rawUrl;
+                state.landscapeUrl = rawUrl;
+                state.portraitUrl = rawUrl;
+                saveState();
+                applyWallpaperAndFit();
+                renderGalleryGrid();
+                if (statusEl) statusEl.textContent = 'Custom wallpaper URL applied!';
+            };
+
+            window.uploadWallpaperToRepo = async function () {
+                const fileInput = document.getElementById('bg-upload-file');
+                const nameInput = document.getElementById('bg-upload-name');
+                const orientSelect = document.getElementById('bg-upload-orientation');
+                const statusEl = document.getElementById('bg-upload-status');
+                const submitBtn = document.getElementById('bg-upload-submit');
+
+                if (typeof window.djIsLoggedIn === 'function' && !window.djIsLoggedIn()) {
+                    if (statusEl) {
+                        statusEl.textContent = 'Admin token required for repo uploads. Click 🔒 Log in top-right, or use local photo pickers above.';
+                    }
+                    return;
+                }
+
+                const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+                if (!file) {
+                    if (statusEl) statusEl.textContent = 'Select a .jpg, .png, or .webp image first.';
+                    return;
+                }
+
+                const orientation = orientSelect ? orientSelect.value : 'landscape';
+                const customName = (nameInput ? nameInput.value : '').trim();
+                const dotIdx = file.name.lastIndexOf('.');
+                const origExt = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : '.png';
+                const filename = customName
+                    ? (customName.includes('.') ? customName : `${customName}${origExt}`)
+                    : file.name;
+
+                if (submitBtn) submitBtn.disabled = true;
+                if (statusEl) statusEl.textContent = 'Uploading to repo gallery...';
+
+                try {
+                    const dataUrl = await readFileAsDataUrl(file);
+                    const res = await window.djWrite('/api/backgrounds/upload', {
+                        filename,
+                        name: customName || filename,
+                        orientation,
+                        data_url: dataUrl,
+                    });
+                    const payload = await res.json().catch(() => ({}));
+                    if (!res.ok || !payload.success) {
+                        if (statusEl) statusEl.textContent = payload.error || 'Upload failed.';
+                        return;
+                    }
+
+                    await loadWallpaperGallery(true);
+                    const uploaded = payload.background;
+                    if (uploaded) {
+                        const matched = galleryItems.find((g) => g.url === uploaded.url || g.landscape_url === uploaded.url || g.portrait_url === uploaded.url);
+                        selectGalleryPreset(matched || uploaded);
+                    }
+                    if (fileInput) fileInput.value = '';
+                    if (statusEl) statusEl.textContent = 'Saved to /static/backgrounds/ gallery & applied!';
+                } catch (err) {
+                    if (statusEl && err && err.message !== 'auth-required') {
+                        statusEl.textContent = 'Upload failed. Check image format and size (max 8 MB).';
+                    }
+                } finally {
+                    if (submitBtn) submitBtn.disabled = false;
+                }
+            };
+
+            const landInput = document.getElementById('bg-file-landscape');
+            const portInput = document.getElementById('bg-file-portrait');
+            if (landInput) {
+                landInput.addEventListener('change', (e) => handleLocalFilePick(e.target.files[0], 'landscape'));
+            }
+            if (portInput) {
+                portInput.addEventListener('change', (e) => handleLocalFilePick(e.target.files[0], 'portrait'));
+            }
+
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    window.closeAppearanceModal();
+                }
+            });
+
+            if (window.matchMedia) {
+                const mql = window.matchMedia('(orientation: portrait)');
+                if (typeof mql.addEventListener === 'function') {
+                    mql.addEventListener('change', applyWallpaperAndFit);
+                } else if (typeof mql.addListener === 'function') {
+                    mql.addListener(applyWallpaperAndFit);
+                }
+            }
+            window.addEventListener('resize', applyWallpaperAndFit);
+
+            applyGlassMode();
+            applyWallpaperAndFit();
+            loadWallpaperGallery(false);
+        })();
+    </script>
+</body></html>
