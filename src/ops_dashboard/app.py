@@ -228,11 +228,13 @@ def queue_jobs(status: str | None, on_date: date | None = None) -> list[dict]:
     sql = (
         "SELECT a.id AS application_id, a.status, a.skill_match_score, "
         "a.extra->>'match_score' AS match_extra, "
+        "COALESCE(a.extra->>'ai_insight', a.extra->>'gate_note', a.extra->>'gate_reason') AS ai_insight, "
+        "a.extra->'missing_skills' AS missing_skills, a.extra->>'notes' AS personal_notes, "
         "a.priority_score, a.submitted_at, a.needs_human_reason, "
         "j.title, j.company, j.location_raw, j.workplace_type, "
         "j.employment_type, j.salary_min, j.salary_max, j.salary_period, "
         "j.effective_posted_at, j.scraped_at, j.applicant_count, "
-        "j.recruiter_email, j.apply_url, j.source, "
+        "j.recruiter_email, j.apply_url, j.source, j.source_job_id, "
         "COALESCE(j.description_clean, j.description_raw) AS description, "
         "cp.known_sponsorship, cp.blocked_until, cp.block_reason, "
         "om.outreach_sent_at, om.outreach_status, om.outreach_to "
@@ -264,6 +266,8 @@ def queue_feed(status: str | None, on_date: date | None = None) -> list[dict]:
     sql = (
         "SELECT a.id AS application_id, a.status, a.skill_match_score, "
         "a.extra->>'match_score' AS match_extra, "
+        "COALESCE(a.extra->>'ai_insight', a.extra->>'gate_note', a.extra->>'gate_reason') AS ai_insight, "
+        "a.extra->'missing_skills' AS missing_skills, a.extra->>'notes' AS personal_notes, "
         "a.priority_score, a.submitted_at, a.needs_human_reason, "
         "f.extracted_title AS title, f.extracted_company AS company, "
         "f.extracted_location AS location_raw, f.author_name, "
