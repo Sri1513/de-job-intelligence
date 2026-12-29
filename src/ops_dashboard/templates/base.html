@@ -2,6 +2,9 @@
 <html lang="en"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{% block title %}Ops{% endblock %} — Private Ops</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/static/ops-favicon-32x32.png?v=1">
+<link rel="icon" type="image/png" sizes="16x16" href="/static/ops-favicon-16x16.png?v=1">
+<link rel="apple-touch-icon" href="/static/ops-apple-touch-icon.png">
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
         /* Copied verbatim from jobs dashboard (src/dashboard/templates/dashboard.html) */
@@ -182,7 +185,7 @@
   <a class="hover:text-emerald-300" href="/agents">Agents</a>
   <div class="ml-auto flex flex-wrap gap-4 items-center">
   <form method="post" action="/logout"><button class="text-slate-300 hover:text-white">Log out</button></form>
-  <span id="ops-logo" class="font-bold text-emerald-400">🔒 Ops</span>
+  <span id="ops-logo" class="font-bold text-emerald-400 flex items-center gap-1.5"><img src="/static/ops-logo.png" alt="Ops Genesis flash logo" class="h-6 w-6 drop-shadow-[0_0_6px_rgba(16,185,129,0.65)]">Ops</span>
   </div>
 </nav>
 <main class="p-6 max-w-[1400px] mx-auto">

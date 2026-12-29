@@ -378,6 +378,8 @@ def test_glass_studio_copied_from_jobs(client):
     # logo sits top-right corner of the nav, after Log out, in an ml-auto group
     assert 'class="ml-auto flex' in r.text
     assert r.text.index("Log out") < r.text.index('id="ops-logo"')
+    assert '/static/ops-logo.png' in r.text  # distinct neon Genesis Ops logo
+    assert '/static/ops-favicon-32x32.png' in r.text
     # Glass & Wallpaper button moved down: below the nav, floated right
     # beside the page heading (e.g. "LinkedIn feed posts")
     assert r.text.index('id="ops-logo"') < r.text.index("</nav>") \
