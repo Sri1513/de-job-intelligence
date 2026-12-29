@@ -21,14 +21,29 @@ watch_replies(): cron-able like followup_dag (dry-run default,
 there is no reply classifier in the platform to reuse, so scheduling
 stays an owner decision.
 
-Cron (VM, alongside the follow-up DAG):
-  docker compose exec -T mcp-server python -m src.workers.ops_outreach --live
+process_followups() (Omkar 2026-12-29): every initial ops email is
+due one follow-up 1 hour after sent_at (follow_up_due_at, set at
+send time; migration 017 backfills rows sent before this landed).
+Inside 08:00-20:00 ET, due rows are reply-checked on the Gmail
+thread first -- a reply cancels the follow-up -- else one short
+follow-up is sent in the same thread, follow_up_count increments
+and the due time clears (one follow-up per initial email, same as
+the Ganesh DAG). Claim-first like the sender: the due row is
+atomically claimed (extra.follow_up_state='sending') and the
+kind='followup_1' row inserted BEFORE Gmail is touched, so a crash
+or a concurrent cron can never double-send; a claim left in
+'sending'/'failed' is never auto-retried (owner reviews).
+
+Cron (VM, every 5 min alongside the follow-up DAG; --live runs the
+reply watcher AND the follow-up sender):
+  */5 * * * * cd /opt/projects/de-job-intelligence && docker compose exec -T mcp-server python -m src.workers.ops_outreach --live >> logs/ops_outreach.log 2>&1
 """
 import argparse
 import base64
 import json
 import logging
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from email.message import EmailMessage
 
 from psycopg.rows import dict_row
@@ -36,11 +51,18 @@ from psycopg.rows import dict_row
 from src.core.config import settings
 from src.core.database import get_ops_pool
 from src.core.ops_artifacts import load_verified_artifact
-from src.workers.followup_dag import gmail_service, thread_has_reply
+from src.workers.followup_dag import (
+    gmail_service,
+    in_send_window,
+    send_followup,
+    thread_has_reply,
+)
 
 logger = logging.getLogger("de-job-intelligence.ops_outreach")
 
 MAX_BODY = 60_000
+FOLLOWUP_AFTER = "1 hour"  # Omkar 2026-12-29: follow up 1h after send
+MAX_FOLLOWUPS = 1
 
 
 @contextmanager
@@ -138,11 +160,16 @@ def send_ops_outreach(application_id, *, to, subject, body, kind="initial",
             userId="me", body={"raw": raw}).execute()
 
         with db.cursor() as cur:
+            # Initial emails arm the 1-hour follow-up at send time;
+            # other kinds (followup_1 is worker-inserted, never sent
+            # through here) must not re-arm it.
             cur.execute(
                 "UPDATE ops.outreach_messages SET gmail_message_id = %s, "
                 "gmail_thread_id = %s, sent_at = now(), "
+                "follow_up_due_at = CASE WHEN %s = 'initial' "
+                f"THEN now() + interval '{FOLLOWUP_AFTER}' END, "
                 "extra = extra || '{\"state\": \"sent\"}'::jsonb WHERE id = %s",
-                (sent["id"], sent["threadId"], outreach_id),
+                (sent["id"], sent["threadId"], kind, outreach_id),
             )
             cur.execute(
                 "UPDATE ops.applications SET status = 'submitted', "
@@ -193,7 +220,8 @@ def watch_replies(svc=None, live=False, conn=None, limit=50):
                 continue
             with db.cursor() as cur:
                 cur.execute(
-                    "UPDATE ops.outreach_messages SET reply_received_at = %s "
+                    "UPDATE ops.outreach_messages SET reply_received_at = %s, "
+                    "follow_up_due_at = NULL "
                     "WHERE id = %s AND reply_received_at IS NULL",
                     (replied_at, row["id"]),
                 )
@@ -211,15 +239,217 @@ def watch_replies(svc=None, live=False, conn=None, limit=50):
         return found
 
 
+def followup_body(title, company):
+    """Short deterministic follow-up (zero token burn, no question
+    lists -- Omkar's Dec 21 recruiter-email rule)."""
+    role = f"the {title} role" if title else "the Data Engineer role"
+    where = f" at {company}" if company else ""
+    return (
+        "Hi,\n\n"
+        f"Just following up on my email from earlier about {role}{where} "
+        "-- I'm very interested in this opportunity and my resume is "
+        "attached in the thread above. With over 7+ years of experience "
+        "building data pipelines across AWS, Azure and Databricks, I'm "
+        "confident I'd be a strong fit, and I'm available to connect "
+        "whenever works for you.\n\n"
+        "Portfolio: sriomkar.com\n"
+        "LinkedIn: linkedin.com/in/sri-omkar-58r4r4r8\n\n"
+        "Thanks for your time!\n"
+        "Sri Omkar"
+    )
+
+
+def _backfill_due(cur):
+    """Arm follow_up_due_at on initial rows sent before the send-time
+    stamp existed (migration 017 does the same one-shot; this keeps
+    the worker correct even if the migration lags the deploy).
+    14-day bound, matching the reply watcher: older sends are never
+    chased late."""
+    cur.execute(
+        "UPDATE ops.outreach_messages "
+        f"SET follow_up_due_at = sent_at + interval '{FOLLOWUP_AFTER}' "
+        "WHERE direction = 'outbound' AND channel = 'gmail' "
+        "AND sent_at IS NOT NULL AND follow_up_due_at IS NULL "
+        "AND reply_received_at IS NULL AND follow_up_count = 0 "
+        "AND COALESCE(extra ->> 'kind', 'initial') = 'initial' "
+        "AND sent_at > now() - interval '14 days'"
+    )
+    return cur.rowcount
+
+
+def process_followups(svc=None, live=False, conn=None, now=None, limit=25):
+    """Send due 1-hour follow-ups. Returns count sent (dry-run: due)."""
+    now = now or datetime.now(timezone.utc)
+    if not in_send_window(now):
+        logger.info("outside 08-20 ET window; skipping follow-ups")
+        return 0
+    with _ops_conn(conn) as db:
+        if live:
+            with db.cursor() as cur:
+                armed = _backfill_due(cur)
+            db.commit()
+            if armed:
+                logger.info("backfilled follow_up_due_at on %d rows", armed)
+        with db.cursor() as cur:
+            cur.execute(
+                "SELECT o.id, o.application_id, o.to_address, o.cc_address, "
+                "o.subject, o.gmail_message_id, o.gmail_thread_id, "
+                "a.title_snapshot, a.company_normalized "
+                "FROM ops.outreach_messages o "
+                "JOIN ops.applications a ON a.id = o.application_id "
+                "WHERE o.direction = 'outbound' AND o.channel = 'gmail' "
+                "AND o.gmail_thread_id IS NOT NULL "
+                "AND o.reply_received_at IS NULL "
+                "AND o.follow_up_due_at IS NOT NULL "
+                "AND o.follow_up_due_at <= %s "
+                "AND o.follow_up_count < %s "
+                "AND COALESCE(o.extra ->> 'kind', 'initial') = 'initial' "
+                "AND o.extra ->> 'follow_up_state' IS NULL "
+                "ORDER BY o.follow_up_due_at LIMIT %s",
+                (now, MAX_FOLLOWUPS, limit),
+            )
+            due = cur.fetchall()
+        if not live:
+            for row in due:
+                logger.info("dry-run: follow-up due for %s (%s)",
+                            row["to_address"], row["application_id"])
+            return len(due)
+        svc = svc or gmail_service()
+        my_email = svc.users().getProfile(
+            userId="me").execute()["emailAddress"]
+        sent = 0
+        for row in due:
+            try:
+                replied, replied_at = thread_has_reply(
+                    svc, row["gmail_thread_id"], my_email)
+            except Exception:  # noqa: BLE001 - never send blind
+                logger.exception("reply check failed for outreach %s; "
+                                 "follow-up held", row["id"])
+                continue
+            if replied:
+                with db.cursor() as cur:
+                    cur.execute(
+                        "UPDATE ops.outreach_messages "
+                        "SET reply_received_at = %s, follow_up_due_at = NULL "
+                        "WHERE id = %s AND reply_received_at IS NULL",
+                        (replied_at, row["id"]),
+                    )
+                    cur.execute(
+                        "UPDATE ops.applications SET status = 'replied', "
+                        "needs_human_reason = 'reply_needs_review', "
+                        "updated_at = now() WHERE id = %s "
+                        "AND status NOT IN ('interviewing', 'withdrawn')",
+                        (row["application_id"],),
+                    )
+                    _event(cur, row["application_id"], "reply_received",
+                           "Recruiter reply detected; follow-up cancelled",
+                           {"outreach_id": str(row["id"])})
+                db.commit()
+                logger.info("reply on %s; follow-up cancelled",
+                            row["application_id"])
+                continue
+            body = followup_body(row["title_snapshot"],
+                                 row["company_normalized"])
+            # Claim-first, one transaction: atomically claim the due
+            # row AND insert the followup_1 row (unique index on
+            # application+kind). Either losing means another run owns
+            # it -- never send twice.
+            with db.cursor() as cur:
+                cur.execute(
+                    "UPDATE ops.outreach_messages SET extra = extra || "
+                    "'{\"follow_up_state\": \"sending\"}'::jsonb "
+                    "WHERE id = %s AND follow_up_due_at <= %s "
+                    "AND reply_received_at IS NULL "
+                    "AND extra ->> 'follow_up_state' IS NULL RETURNING id",
+                    (row["id"], now),
+                )
+                if cur.fetchone() is None:
+                    db.commit()
+                    continue
+                cur.execute(
+                    "INSERT INTO ops.outreach_messages "
+                    "(application_id, direction, channel, to_address, "
+                    " cc_address, subject, body_preview, extra) "
+                    "VALUES (%s, 'outbound', 'gmail', %s, %s, %s, %s, "
+                    " %s::jsonb) ON CONFLICT DO NOTHING RETURNING id",
+                    (row["application_id"], row["to_address"],
+                     row["cc_address"],
+                     f"Re: {row['subject']}" if row["subject"] else "Re: ",
+                     body[:500],
+                     json.dumps({"kind": "followup_1",
+                                 "state": "sending",
+                                 "parent_outreach_id": str(row["id"])})),
+                )
+                claim = cur.fetchone()
+            db.commit()  # claim durable BEFORE Gmail: crash != double-send
+            if claim is None:
+                logger.warning("followup_1 row already exists for %s; "
+                               "not sending", row["application_id"])
+                continue
+            followup_id = claim["id"]
+            try:
+                result = send_followup(
+                    svc,
+                    {"gmail_message_id": row["gmail_message_id"],
+                     "gmail_thread_id": row["gmail_thread_id"],
+                     "recipient_email": row["to_address"],
+                     "cc_address": row["cc_address"]},
+                    body, my_email)
+            except Exception:  # noqa: BLE001 - mark, never auto-retry
+                logger.exception("follow-up send failed for %s",
+                                 row["application_id"])
+                with db.cursor() as cur:
+                    cur.execute(
+                        "UPDATE ops.outreach_messages SET extra = extra || "
+                        "'{\"follow_up_state\": \"failed\"}'::jsonb "
+                        "WHERE id = %s", (row["id"],))
+                    cur.execute(
+                        "UPDATE ops.outreach_messages SET extra = extra || "
+                        "'{\"state\": \"failed\"}'::jsonb WHERE id = %s",
+                        (followup_id,))
+                db.commit()
+                continue
+            with db.cursor() as cur:
+                cur.execute(
+                    "UPDATE ops.outreach_messages "
+                    "SET gmail_message_id = %s, gmail_thread_id = %s, "
+                    "sent_at = now(), "
+                    "extra = extra || '{\"state\": \"sent\"}'::jsonb "
+                    "WHERE id = %s",
+                    (result["id"], result["threadId"], followup_id),
+                )
+                cur.execute(
+                    "UPDATE ops.outreach_messages "
+                    "SET follow_up_count = follow_up_count + 1, "
+                    "follow_up_due_at = NULL, extra = extra || "
+                    "jsonb_build_object('follow_up_state', 'sent', "
+                    "'follow_up_sent_at', now()) WHERE id = %s",
+                    (row["id"],),
+                )
+                _event(cur, row["application_id"], "followup_sent",
+                       f"1-hour follow-up sent to {row['to_address']}",
+                       {"outreach_id": str(followup_id),
+                        "parent_outreach_id": str(row["id"]),
+                        "gmail_message_id": result["id"]})
+            db.commit()
+            sent += 1
+            logger.info("follow-up sent to %s (%s)",
+                        row["to_address"], row["application_id"])
+        return sent
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--live", action="store_true",
-                    help="write DB (default dry-run, matching followup_dag)")
+                    help="write DB + send (default dry-run, matching followup_dag)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
-    found = watch_replies(live=args.live)
-    logger.info("done: replies=%d live=%s", found, args.live)
+    svc = gmail_service()
+    found = watch_replies(svc=svc, live=args.live)
+    followups = process_followups(svc=svc, live=args.live)
+    logger.info("done: replies=%d followups=%d live=%s",
+                found, followups, args.live)
 
 
 if __name__ == "__main__":

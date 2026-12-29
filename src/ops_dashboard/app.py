@@ -238,16 +238,22 @@ def queue_jobs(status: str | None, on_date: date | None = None) -> list[dict]:
         "COALESCE(j.description_clean, j.description_raw) AS description, "
         "cp.known_sponsorship, cp.blocked_until, cp.block_reason, "
         "om.outreach_sent_at, om.outreach_status, om.outreach_to, "
-        "om.follow_up_due_at, om.follow_up_count "
+        "om.follow_up_due_at, om.follow_up_count, om.follow_up_state, "
+        "om.follow_up_sent_at "
         "FROM ops.applications a JOIN ops.job_postings j "
         "ON j.id = a.job_posting_id "
         "LEFT JOIN ops.company_policies cp "
         "ON cp.company_normalized = a.company_normalized "
+        # Initial row only: a followup_1 row must not move the
+        # "Emailed" timestamp; its state rides on the initial row.
         "LEFT JOIN LATERAL (SELECT o.sent_at AS outreach_sent_at, "
         "o.extra->>'status' AS outreach_status, o.to_address AS outreach_to, "
-        "o.follow_up_due_at, o.follow_up_count "
+        "o.follow_up_due_at, o.follow_up_count, "
+        "o.extra->>'follow_up_state' AS follow_up_state, "
+        "o.extra->>'follow_up_sent_at' AS follow_up_sent_at "
         "FROM ops.outreach_messages o WHERE o.application_id = a.id "
         "AND o.direction = 'outbound' "
+        "AND COALESCE(o.extra->>'kind', 'initial') = 'initial' "
         "ORDER BY o.sent_at DESC NULLS LAST LIMIT 1) om ON TRUE "
     )
     conditions, params = [], ()
@@ -279,16 +285,22 @@ def queue_feed(status: str | None, on_date: date | None = None) -> list[dict]:
         "f.post_text_raw AS description, "
         "cp.known_sponsorship, cp.blocked_until, cp.block_reason, "
         "om.outreach_sent_at, om.outreach_status, om.outreach_to, "
-        "om.follow_up_due_at, om.follow_up_count "
+        "om.follow_up_due_at, om.follow_up_count, om.follow_up_state, "
+        "om.follow_up_sent_at "
         "FROM ops.applications a JOIN ops.linkedin_feed_posts f "
         "ON f.id = a.feed_post_id "
         "LEFT JOIN ops.company_policies cp "
         "ON cp.company_normalized = a.company_normalized "
+        # Initial row only: a followup_1 row must not move the
+        # "Emailed" timestamp; its state rides on the initial row.
         "LEFT JOIN LATERAL (SELECT o.sent_at AS outreach_sent_at, "
         "o.extra->>'status' AS outreach_status, o.to_address AS outreach_to, "
-        "o.follow_up_due_at, o.follow_up_count "
+        "o.follow_up_due_at, o.follow_up_count, "
+        "o.extra->>'follow_up_state' AS follow_up_state, "
+        "o.extra->>'follow_up_sent_at' AS follow_up_sent_at "
         "FROM ops.outreach_messages o WHERE o.application_id = a.id "
         "AND o.direction = 'outbound' "
+        "AND COALESCE(o.extra->>'kind', 'initial') = 'initial' "
         "ORDER BY o.sent_at DESC NULLS LAST LIMIT 1) om ON TRUE "
     )
     conditions, params = [], ()
@@ -345,7 +357,10 @@ def application_detail(app_id: str) -> dict | None:
     outreach = _query(
         "SELECT direction, channel, to_address, cc_address, subject, "
         "body_preview, gmail_message_id, gmail_thread_id, sent_at, "
-        "reply_received_at FROM ops.outreach_messages "
+        "reply_received_at, follow_up_due_at, follow_up_count, "
+        "extra->>'kind' AS kind, extra->>'follow_up_state' AS follow_up_state, "
+        "extra->>'follow_up_sent_at' AS follow_up_sent_at "
+        "FROM ops.outreach_messages "
         "WHERE application_id = %s ORDER BY sent_at NULLS LAST",
         (app_id,),
     )
