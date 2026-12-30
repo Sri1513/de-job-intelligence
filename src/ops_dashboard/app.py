@@ -180,7 +180,13 @@ ET = ZoneInfo("America/New_York")
 
 
 def parse_on_date(value: str | None) -> date | None:
-    """Date-first filter: default today (ET); 'all' = no filter."""
+    """Date-first filter: explicit date wins; 'all' = no filter.
+
+    Default (no param): today (ET) when anything was scraped today,
+    else the most recent scraped date — the pipeline works yesterday's
+    batch the next morning, and defaulting to an empty today hid all
+    jobs (Dec 30, 2026: 44 jobs scraped Dec 29, dashboard blank).
+    """
     if value == "all":
         return None
     if value:
@@ -188,7 +194,21 @@ def parse_on_date(value: str | None) -> date | None:
             return date.fromisoformat(value)
         except ValueError:
             pass
-    return datetime.now(ET).date()
+    today = datetime.now(ET).date()
+    row = _query_one(
+        "SELECT max(d) AS latest FROM ("
+        "SELECT (scraped_at AT TIME ZONE 'America/New_York')::date AS d "
+        "FROM ops.job_postings "
+        "UNION ALL "
+        "SELECT (scraped_at AT TIME ZONE 'America/New_York')::date "
+        "FROM ops.linkedin_feed_posts) s"
+    )
+    latest = (row or {}).get("latest")
+    if isinstance(latest, datetime):
+        latest = latest.date()
+    if isinstance(latest, date) and latest < today:
+        return latest
+    return today
 
 
 def _date_clause(column: str, on_date: date | None) -> tuple[str, tuple]:
