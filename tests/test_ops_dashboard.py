@@ -203,6 +203,8 @@ def test_split_queues_hit_separate_tables(client):
     assert "Build pipelines with Spark" in r.text
     sql, params = pool.calls[-1]
     assert "ops.linkedin_feed_posts" not in sql
+    assert "array_to_string(a.gate_reasons" in sql
+    assert "Gate criteria not met" not in r.text
     assert params == ("gated_out",)
 
     pool.script = [("ops.linkedin_feed_posts", [{
