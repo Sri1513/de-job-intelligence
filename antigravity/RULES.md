@@ -61,7 +61,9 @@ Every needs_human item MUST include all of:
   ["Approve: use X", "Approve: use Y", "Reject this role"].
 Server rejects needs_human missing any of these. Approve in the
 dashboard saves his answer (`extra.human_answer`) and re-queues the
-application at `gated` — on resume, read that answer first.
+application at `resume_ready` (artifact present) — the claim
+carries `human_answer`/`human_question`; use it first. Factual
+custom answers also join the canonical answer bank (below).
 
 - `rtr_signature` — asked to sign an RTR / right-to-represent.
 - `unagreed_salary` — must commit to a salary/rate number not agreed
@@ -247,3 +249,21 @@ application at `gated` — on resume, read that answer first.
   honestly instead of guessing values.
 - Friday's native-Chrome portal applies follow the same rule;
   Omkar sees new/nonstandard fields on the application detail page.
+
+## Answer bank: asked once, reused forever (Omkar, Dec 30, 2026)
+
+- A NEW form question is asked once. When Omkar answers it (dashboard
+  Approve on a `custom_question` row), the answer is stored
+  canonically in `ops.answer_bank` and shipped with the profile sync
+  (`ops_get_config_version` appends an "Answer bank" section; the
+  version gains a `+bank<hash>` suffix when it changes).
+- Before parking `custom_question`, check the profile brief AND the
+  answer bank: same question, same meaning, any wording -> use the
+  banked answer automatically and continue. Never ask again, never
+  wait on Omkar for it. The server also rejects a repeat
+  `custom_question` park and returns the banked answer.
+- On claim, a task may carry `human_answer`/`human_question` (Omkar
+  already answered for that application) -- use it first.
+- Only factual custom questions are banked. Per-role decisions
+  (salary acceptance, RTR, documents, citizen/clearance) are never
+  reused across roles and still stop for Omkar every time.
