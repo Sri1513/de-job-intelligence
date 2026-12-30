@@ -283,8 +283,16 @@ def test_needs_human_transitions_write_event(client, action, target):
     assert r.status_code == 303
     update_sql, update_params = pool.calls[0]
     assert "needs_human_reason = NULL" in update_sql
-    assert update_params == (action, target, "", action, APP_ID)
+    assert update_params == (action, action, target, "", action, APP_ID)
     assert "human_answer" in update_sql
+    # Regression Dec 30: uncast params in jsonb_build_object raised
+    # psycopg IndeterminateDatatype -> approve 500. Mock pool never
+    # parses SQL, so assert the casts are present in the SQL text.
+    assert "'human_answer', %s::text" in update_sql
+    assert "'human_action', %s::text" in update_sql
+    # Approve with artifact resumes as resume_ready, not gated.
+    assert "resume_artifact_id IS NOT NULL" in update_sql
+    assert "THEN 'resume_ready'" in update_sql
     assert any("INSERT INTO ops.events" in s for s, _ in pool.calls)
     assert pool.conn.committed
 

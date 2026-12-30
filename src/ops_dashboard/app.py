@@ -517,17 +517,25 @@ async def needs_human_action(request: Request) -> Response:
             # awaiting a human move (idempotent double-tap = no-op).
             cur.execute(
                 "UPDATE ops.applications SET "
+                # Approve resumes: with a tailored artifact already
+                # registered it must land resume_ready (claimable),
+                # not gated (dead-end, Ridgeford Dec 29 loop).
                 "status = CASE WHEN status = 'replied' AND %s = 'approve' "
-                "THEN 'replied' ELSE %s END, "
+                "THEN 'replied' "
+                "WHEN %s = 'approve' AND resume_artifact_id IS NOT NULL "
+                "THEN 'resume_ready' ELSE %s END, "
                 "needs_human_reason = NULL, claimed_by = NULL, "
+                # ::text casts required: jsonb_build_object is
+                # variadic-any, untyped params raise
+                # IndeterminateDatatype (Dec 30 approve 500).
                 "extra = extra || jsonb_build_object("
-                "'human_answer', %s, 'human_action', %s), "
+                "'human_answer', %s::text, 'human_action', %s::text), "
                 "claimed_at = NULL, lease_expires_at = NULL, "
                 "updated_at = now() "
                 "WHERE id = %s AND (status = 'needs_human' "
                 "OR needs_human_reason IS NOT NULL) "
                 "RETURNING id, status",
-                (action, target, answer, action, app_id),
+                (action, action, target, answer, action, app_id),
             )
             row = cur.fetchone()
             if row:
