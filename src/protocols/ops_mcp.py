@@ -674,9 +674,12 @@ def _complete_one(cur, agent, item):
         "                      ELSE submitted_at END, "
         "  attempt_count = attempt_count + CASE WHEN %s = 'failed' THEN 1 ELSE 0 END, "
         "  last_error_code = %s, last_error_message = %s, "
+        # ::text casts below required: jsonb_build_object is variadic-any,
+        # so uncast params (null on submitted/failed) raise
+        # IndeterminateDatatype at parse time ($12/$13).
         "  extra = CASE WHEN %s = 'needs_human' THEN "
         "    extra || jsonb_build_object('needs_human_detail', "
-        "      jsonb_build_object('blocker', %s, 'question', %s, "
+        "      jsonb_build_object('blocker', %s::text, 'question', %s::text, "
         "        'options', %s::jsonb)) ELSE extra END, "
         "  claimed_by = NULL, claimed_at = NULL, lease_expires_at = NULL, "
         "  updated_at = now() "

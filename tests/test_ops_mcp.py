@@ -323,6 +323,11 @@ def test_complete_submitted_writes_event_and_clears_lease(ops_client):
     ]
     update_sql = next(c[0] for c in pool.calls if "UPDATE ops.applications" in c[0])
     assert "claimed_by = NULL" in update_sql
+    # Regression: blocker/question params inside jsonb_build_object must be
+    # cast ::text or Postgres raises IndeterminateDatatype ($12) when they
+    # are null on submitted/failed outcomes.
+    assert "'blocker', %s::text" in update_sql
+    assert "'question', %s::text" in update_sql
     assert any("INSERT INTO ops.events" in c[0] for c in pool.calls)
 
 
