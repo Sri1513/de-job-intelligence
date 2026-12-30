@@ -64,7 +64,7 @@
   <div class="mt-2 flex flex-col items-start gap-1.5">
     {% set type = r.workplace_type or r.employment_type %}
     <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800/80 text-slate-200 border border-white/10">{{ type or "Unknown" }}</span>
-    {% if kind == "jobs" %}<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800/80 text-slate-200 border border-white/10">Status: {{ r.status }}</span>{% endif %}
+    {% if kind == "jobs" %}<span class="px-2 py-0.5 rounded text-[10px] font-semibold border {{ 'bg-green-600 text-white border-green-500' if r.status in ('submitted', 'verified') else 'bg-slate-800/80 text-slate-200 border-white/10' }}">Status: {{ r.status }}</span>{% endif %}
     <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800/80 text-slate-200 border border-white/10 uppercase">{{ r.source if kind == "jobs" and r.source else "LINKEDIN FEED" }}</span>
     {% if kind == "jobs" and r.applicant_count is not none %}<span class="text-slate-300">{{ r.applicant_count }} applicants</span>{% endif %}
     {% if kind == "feed" and r.author_name %}<span class="text-slate-300">{{ r.author_name }}</span>{% endif %}

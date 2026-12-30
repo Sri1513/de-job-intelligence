@@ -234,6 +234,28 @@ def test_split_queues_hit_separate_tables(client):
     assert "ops.job_postings" not in pool.calls[-1][0]
 
 
+def test_submitted_status_pill_is_green(client):
+    c, pool = client
+    pool.script = [("ops.job_postings", [{
+        "application_id": APP_ID, "status": "submitted",
+        "skill_match_score": 65, "submitted_at": "2026-12-29 20:20",
+        "needs_human_reason": None, "title": "Data Engineer",
+        "company": "Minutehouse", "location_raw": "Houston, TX",
+        "workplace_type": "remote", "effective_posted_at": None,
+        "applicant_count": 100, "recruiter_email": None,
+        "apply_url": "https://example.com/apply", "source": "linkedin_job",
+        "match_extra": None, "employment_type": "Full-time",
+        "salary_min": None, "salary_max": None, "salary_period": None,
+        "scraped_at": None, "known_sponsorship": "unknown",
+        "blocked_until": None, "block_reason": None, "gate_reason": None,
+        "outreach_sent_at": None, "outreach_status": None,
+        "outreach_to": None, "description": "Build pipelines.",
+    }])]
+    r = c.get("/queue/jobs?status=submitted&date=all", headers=AUTH)
+    assert r.status_code == 200
+    assert 'bg-green-600 text-white border-green-500">Status: submitted' in r.text
+
+
 @pytest.mark.parametrize("action,target", [
     ("approve", "gated"), ("reject", "gated_out"), ("skip", "skipped"),
 ])
