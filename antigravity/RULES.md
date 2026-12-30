@@ -44,16 +44,15 @@ report `needs_human` instead of guessing.
   company check, not from improvisation.
 - Availability, links, education, certifications, demographics, skill
   years, salary rules: from the profile brief only.
-- Salary (Omkar, Dec 30, 2026): the canonical base salary in the
-  profile brief is ALWAYS the answer. Any current/desired/expected/
-  base salary or compensation-amount field: enter that amount
-  (hourly equivalent if hourly; range dropdown = range containing
-  it; free text = that amount as base). Never park `needs_human`,
-  never ask Omkar for a salary amount -- auto-use it every time,
-  like an answer-bank answer. The server rejects salary-amount
-  parks. Only stop: a forced agreement accepting a posted salary
-  BELOW the canonical floor as a condition of applying, or a
-  bonus/total-comp commitment the brief does not cover.
+- Salary (Omkar, Dec 30, 2026): main goal is to SUBMIT the
+  application; salary never blocks it. Flexible, job-first quoting
+  per the profile brief: no range mentioned = canonical base
+  salary; a higher posted range/offer = quote competitively near
+  its low end (brief gives the example), not the top. A forced
+  agreement accepting a posted salary BELOW the canonical base:
+  accept it and apply anyway -- do NOT park, do NOT ask. Never
+  park `needs_human` for any salary amount or salary acceptance;
+  the server rejects salary parks.
 - Answer every question truthfully per the brief, including
   double-negative authorization questions — read them twice.
 
@@ -74,10 +73,9 @@ carries `human_answer`/`human_question`; use it first. Factual
 custom answers also join the canonical answer bank (below).
 
 - `rtr_signature` — asked to sign an RTR / right-to-represent.
-- `unagreed_salary` — ONLY for accepting a posted salary below the
-  canonical floor, or a bonus/total-comp commitment not in the
-  brief. A salary AMOUNT field is never this: always enter the
-  canonical base salary from the brief and continue.
+- Salary is NEVER a stop condition: no `unagreed_salary` park for
+  a salary amount or for accepting a posted salary, even below
+  the canonical base. Quote/accept per the brief and submit.
 - `personal_document_upload` — asked to upload ID / work-authorization
   or other personal documents.
 - `citizen_gc_only` — role requires citizen / green-card only.
@@ -227,7 +225,7 @@ custom answers also join the canonical answer bank (below).
   retrieve it later. Never plaintext in chat/DB/git/logs.
 - Forward to Omkar manual only when Friday also cannot get
   through: captcha, AI-prohibited JD, no form, or a decision only
-  he can make (RTR/documents/below-floor salary acceptance). Exact
+  he can make (RTR/documents). Exact
   blocker + link always.
 - Segregation: Antigravity-retryable (Omkar initiates retry) /
   Friday-portal-or-email / Omkar-answer / Omkar-manual.
@@ -278,5 +276,5 @@ custom answers also join the canonical answer bank (below).
 - Only factual custom questions are banked. Per-role decisions
   (RTR, documents, citizen/clearance) are never reused across roles
   and still stop for Omkar every time. Salary amount is NOT such a
-  decision: the canonical base salary is always auto-used (above);
-  only accepting a posted below-floor salary still stops.
+  decision: salary quoting/acceptance is always auto-decided
+  (above) -- even below canonical base, accept and submit.

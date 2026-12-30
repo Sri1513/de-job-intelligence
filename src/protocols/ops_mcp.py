@@ -46,7 +46,7 @@ from pathlib import Path
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from src.core.answer_bank import is_salary_amount_question, normalize_question
+from src.core.answer_bank import is_salary_question, normalize_question
 from src.core.config import BASE_DIR, settings
 from src.core.database import get_ops_pool
 from src.protocols.scopes import ALL_SCOPES, scopes_for_request
@@ -677,15 +677,19 @@ def _complete_one(cur, agent, item):
                 "Omkar can pick (e.g. ['Approve: ...','Reject'])")
     if outcome == "needs_human" and reason in (
             "custom_question", "unagreed_salary") \
-            and is_salary_amount_question(human_question):
-        # Salary rule (Omkar Dec 30, 2026): canonical base salary in
-        # the private profile brief is ALWAYS the answer. Never park
-        # or ask for a salary amount. (Accepting a posted below-floor
-        # salary is not an amount question and still parks.)
+            and is_salary_question(human_question):
+        # Salary rule (Omkar Dec 30, 2026): main goal is to submit.
+        # Never park or ask for any salary amount, and never park a
+        # forced agreement accepting a posted salary even below the
+        # canonical base -- accept and apply. Flexible quoting is in
+        # the private profile brief.
         raise OpsArgumentError(
-            "salary amount already decided by Omkar: use the "
-            "canonical base salary from the profile brief verbatim "
-            "and continue, do not ask again")
+            "salary already decided by Omkar: main goal is to "
+            "submit -- quote per the profile brief flexible salary "
+            "rule (no range = canonical base salary; higher posted "
+            "range = competitive quote near its low end), accept a "
+            "posted salary even below canonical base, and continue "
+            "to submit, do not ask again")
     if outcome == "needs_human" and reason == "custom_question":
         # Answer reuse (Omkar Dec 30): a question Omkar already
         # answered is never asked/waited on again. Reject the park
@@ -1061,11 +1065,13 @@ def _answer_bank_section():
         "banked answer automatically -- never park needs_human for "
         "it, never ask/wait again. Only a genuinely new question "
         "stops for Omkar; his answer then joins this bank.",
-        "- Salary amount (current/desired/expected/base): ALWAYS the "
-        "canonical base salary in the profile brief above -- auto-use "
-        "every time, never park needs_human, never ask again. Only a "
-        "forced agreement accepting a posted salary below that floor "
-        "stops for Omkar.",
+        "- Salary (amount or accepting a posted salary): main goal "
+        "is to submit. Quote per the profile brief flexible rule "
+        "(no range = canonical base salary; higher posted range = "
+        "competitive quote near its low end). A forced agreement "
+        "accepting a posted salary even below canonical base: "
+        "accept and apply. Never park needs_human for salary, "
+        "never ask again.",
     ]
     for row in rows:
         q, a = (row["question_text"], row["answer"]) \

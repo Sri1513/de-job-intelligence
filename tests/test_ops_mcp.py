@@ -483,30 +483,44 @@ def test_answer_bank_normalize_and_bankable():
     assert not is_bankable("unagreed_salary", "Accept $88,920?", "yes")
     assert not is_bankable("rtr_signature", "Sign RTR?", "yes")
     assert not is_bankable("custom_question", "Your password?", "x")
-    # Salary amount is canonical/always (Omkar Dec 30): bankable and
-    # auto-used; accepting a posted below-floor salary is not.
-    from src.core.answer_bank import is_salary_amount_question
+    # Salary is auto-decided (Omkar Dec 30): amount bankable; a
+    # posted-salary acceptance is a salary question too and never
+    # parks -- accept (even below canonical base) and submit.
+    from src.core.answer_bank import (
+        is_salary_amount_question, is_salary_question)
     assert is_salary_amount_question("What is your desired base salary?")
     assert is_salary_amount_question("Current compensation?")
     assert not is_salary_amount_question(
         "Accept the posted salary of $88,920?")
+    assert is_salary_question("Accept the posted salary of $88,920?")
+    assert is_salary_question("Accept $88,920?")
+    assert is_salary_question("What is your desired base salary?")
+    assert not is_salary_question("Years of dbt experience?")
     assert is_bankable("unagreed_salary",
                        "Desired base salary?", "canonical")
 
 
 def test_salary_amount_park_rejected_never_asked(ops_client):
     client, pool = ops_client
-    for reason in ("unagreed_salary", "custom_question"):
+    # Amount AND below-canonical posted-salary acceptance: neither
+    # parks (Omkar Dec 30: go with apply, main goal is to submit).
+    for reason, question in (
+            ("unagreed_salary", "What is your desired base salary?"),
+            ("custom_question", "What is your desired base salary?"),
+            ("unagreed_salary",
+             "Accept the posted salary of $88,920?"),
+            ("custom_question", "Accept $88,920?")):
         result = call_tool(client, "ops_complete_batch", {
             "agent": "antigravity",
             "items": [{"application_id": APP_ID, "outcome": "needs_human",
                        "reason": reason,
-                       "error_message": "Form asks desired salary amount",
-                       "human_question": "What is your desired base salary?",
+                       "error_message": "Form asks about salary terms",
+                       "human_question": question,
                        "human_options": ["Approve: canonical", "Skip"]}],
         })
-        assert result["results"][0]["status"] == "error", reason
-        assert "canonical base salary" in result["results"][0]["error"]
+        assert result["results"][0]["status"] == "error", (reason, question)
+        assert "main goal is to submit" in \
+            result["results"][0]["error"]
     assert not any("UPDATE ops.applications" in c[0] for c in pool.calls)
 
 
