@@ -634,6 +634,30 @@ def _complete_one(cur, agent, item):
     recipient = _opt_str(item.get("recipient_email"), "recipient_email")
     error_code = _opt_str(item.get("error_code"), "error_code", 100)
     error_message = _opt_str(item.get("error_message"), "error_message", 1000)
+    human_question = _opt_str(
+        item.get("human_question"), "human_question", 1000)
+    human_options = item.get("human_options")
+    if human_options is not None and (
+            not isinstance(human_options, list)
+            or not all(isinstance(o, str) and o.strip()
+                       for o in human_options)):
+        raise OpsArgumentError(
+            "human_options must be a list of non-empty strings")
+    if outcome == "needs_human":
+        # Omkar must see exact why + what approval is needed; a bare
+        # reason code (custom_question) is not actionable.
+        if not error_message or len(error_message) < 20:
+            raise OpsArgumentError(
+                "needs_human requires error_message = exact blocker "
+                "(site/step/field verbatim, >=20 chars)")
+        if not human_question:
+            raise OpsArgumentError(
+                "needs_human requires human_question = the exact "
+                "question Omkar must answer/approve")
+        if not human_options:
+            raise OpsArgumentError(
+                "needs_human requires human_options = list of choices "
+                "Omkar can pick (e.g. ['Approve: ...','Reject'])")
     form_answers = item.get("form_answers")
     if form_answers is not None and not isinstance(form_answers, dict):
         raise OpsArgumentError("form_answers must be an object")
@@ -650,6 +674,10 @@ def _complete_one(cur, agent, item):
         "                      ELSE submitted_at END, "
         "  attempt_count = attempt_count + CASE WHEN %s = 'failed' THEN 1 ELSE 0 END, "
         "  last_error_code = %s, last_error_message = %s, "
+        "  extra = CASE WHEN %s = 'needs_human' THEN "
+        "    extra || jsonb_build_object('needs_human_detail', "
+        "      jsonb_build_object('blocker', %s, 'question', %s, "
+        "        'options', %s::jsonb)) ELSE extra END, "
         "  claimed_by = NULL, claimed_at = NULL, lease_expires_at = NULL, "
         "  updated_at = now() "
         "WHERE id = %s AND (claimed_by = %s OR claimed_by IS NULL) "
@@ -658,7 +686,9 @@ def _complete_one(cur, agent, item):
             outcome, reason if outcome == "needs_human" else None,
             channel, recipient, confirmation_ref,
             json.dumps(form_answers) if form_answers is not None else None,
-            outcome, outcome, error_code, error_message, app_id, agent,
+            outcome, outcome, error_code, error_message,
+            outcome, error_message, human_question,
+            json.dumps(human_options or []), app_id, agent,
         ),
     )
     row = _row_dict(cur.fetchone(), ["id"])
@@ -672,7 +702,10 @@ def _complete_one(cur, agent, item):
             "warn" if outcome != "submitted" else "info", agent,
             json.dumps({"reason": reason, "channel": channel,
                         "confirmation_ref": confirmation_ref,
-                        "error_code": error_code}),
+                        "error_code": error_code,
+                        "blocker": error_message,
+                        "human_question": human_question,
+                        "human_options": human_options}),
         ),
     )
     return {"application_id": app_id, "status": outcome}

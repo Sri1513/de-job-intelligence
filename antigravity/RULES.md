@@ -51,7 +51,17 @@ report `needs_human` instead of guessing.
 
 ## Stop conditions -> needs_human (never push through)
 
-Report `outcome: "needs_human"` with the matching reason and move on:
+Report `outcome: "needs_human"` with the matching reason and move on.
+A bare reason code is NOT enough — Omkar must see exact why/what.
+Every needs_human item MUST include all of:
+- `error_message`: exact blocker verbatim (site, step, field/question
+  text as shown, >=20 chars).
+- `human_question`: the exact question Omkar must answer/approve.
+- `human_options`: list of choices he can pick, e.g.
+  ["Approve: use X", "Approve: use Y", "Reject this role"].
+Server rejects needs_human missing any of these. Approve in the
+dashboard saves his answer (`extra.human_answer`) and re-queues the
+application at `gated` — on resume, read that answer first.
 
 - `rtr_signature` — asked to sign an RTR / right-to-represent.
 - `unagreed_salary` — must commit to a salary/rate number not agreed

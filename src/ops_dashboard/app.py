@@ -66,6 +66,18 @@ NEEDS_HUMAN_ACTIONS = {
     "reject": "gated_out",
     "skip": "skipped",
 }
+NEEDS_HUMAN_LABELS = {
+    "rtr_signature": "RTR signature needed",
+    "unagreed_salary": "Salary/rate decision needed",
+    "personal_document_upload": "Personal document upload needed",
+    "citizen_gc_only": "Citizen/Green-Card-only bar",
+    "clearance_required": "Security clearance required",
+    "captcha_blocked": "CAPTCHA / bot challenge blocked it",
+    "login_expired": "Login expired / account step blocked it",
+    "custom_question": "Form question needs your answer",
+    "no_email_dm_required": "No recruiter email — DM decision needed",
+    "reply_needs_review": "Recruiter replied — review needed",
+}
 
 
 # ---------------------------------------------------------------- auth
@@ -326,7 +338,8 @@ def needs_human_rows() -> list[dict]:
         "SELECT a.id AS application_id, a.status, a.company_normalized, "
         "a.title_snapshot, a.source_snapshot, a.needs_human_reason, "
         "a.last_error_code, a.last_error_message, a.updated_at, "
-        "a.recipient_email, a.submit_url "
+        "a.recipient_email, a.submit_url, "
+        "a.extra->'needs_human_detail' AS needs_human_detail "
         "FROM ops.applications a "
         "WHERE a.status = 'needs_human' OR a.needs_human_reason IS NOT NULL "
         "ORDER BY a.updated_at DESC LIMIT 200"
@@ -447,8 +460,23 @@ async def queue_page(request: Request) -> HTMLResponse:
 
 
 async def needs_human_page(request: Request) -> HTMLResponse:
+    rows = needs_human_rows()
+    for r in rows:
+        detail = r.get("needs_human_detail") or {}
+        if isinstance(detail, str):
+            try:
+                detail = json.loads(detail)
+            except ValueError:
+                detail = {}
+        r["reason_label"] = NEEDS_HUMAN_LABELS.get(
+            r.get("needs_human_reason") or "",
+            (r.get("needs_human_reason") or "Waiting on you")
+            .replace("_", " "))
+        r["blocker"] = detail.get("blocker") or r.get("last_error_message")
+        r["human_question"] = detail.get("question")
+        r["human_options"] = detail.get("options") or []
     return templates.TemplateResponse(
-        request, "needs_human.html", {"rows": needs_human_rows()}
+        request, "needs_human.html", {"rows": rows}
     )
 
 
@@ -458,6 +486,8 @@ async def needs_human_action(request: Request) -> Response:
     if action not in NEEDS_HUMAN_ACTIONS:
         return JSONResponse({"error": "unknown action"}, status_code=404)
     target = NEEDS_HUMAN_ACTIONS[action]
+    form = await request.form()
+    answer = str(form.get("answer", "")).strip()[:2000]
     pool = get_ops_dashboard_pool()
     with pool.connection() as conn:
         conn.row_factory = dict_row
@@ -470,12 +500,14 @@ async def needs_human_action(request: Request) -> Response:
                 "status = CASE WHEN status = 'replied' AND %s = 'approve' "
                 "THEN 'replied' ELSE %s END, "
                 "needs_human_reason = NULL, claimed_by = NULL, "
+                "extra = extra || jsonb_build_object("
+                "'human_answer', %s, 'human_action', %s), "
                 "claimed_at = NULL, lease_expires_at = NULL, "
                 "updated_at = now() "
                 "WHERE id = %s AND (status = 'needs_human' "
                 "OR needs_human_reason IS NOT NULL) "
                 "RETURNING id, status",
-                (action, target, app_id),
+                (action, target, answer, action, app_id),
             )
             row = cur.fetchone()
             if row:
@@ -488,7 +520,7 @@ async def needs_human_action(request: Request) -> Response:
                         "event_type, actor, message, payload) VALUES "
                         "(%s, 'needs_human_action', 'omkar', %s, %s::jsonb)",
                         (app_id, f"dashboard {action}",
-                         json.dumps({"action": action,
+                         json.dumps({"action": action, "answer": answer,
                                      "new_status": row["status"]})),
                     )
                     cur.execute("RELEASE SAVEPOINT evt")
