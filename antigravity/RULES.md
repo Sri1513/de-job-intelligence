@@ -126,3 +126,36 @@ Report `outcome: "needs_human"` with the matching reason and move on:
 - Script changes are allowed and expected to achieve this; report
   what changed in the run report so Friday can review and land it
   upstream.
+
+## Pipeline handoff notification (Omkar, Dec 29, 2026)
+
+- Scrape in batches (~20). When a scrape batch is ingested, ALWAYS
+  finish with `ops_report_run` (agent `antigravity`, run_type
+  `scrape`, status `succeeded`/`partial`, honest item counts). That
+  call is the notification to Friday: it writes a deduped
+  `batch_done` row in `ops.pipeline_notifications`, and Friday's
+  scheduled check then gates (fit score), tailors resumes via
+  Gemini, registers `resume_ready`, and pings you to claim/apply.
+- Ingesting without reporting the run delays the handoff to the
+  5-minute watcher fallback. Never end a scrape batch silently.
+- After Friday's ping, claim only `resume_ready` tasks, apply, and
+  report outcomes + confirmation refs as usual.
+
+## Sponsorship flagging: per-role by default (Omkar, Dec 29, 2026)
+
+- A no-sponsorship line in ONE job description gates out THAT ROLE
+  only. Do NOT flag the whole company from a single posting —
+  Deloitte-type employers sponsor some roles/contracts and not
+  others; a company flag loses real opportunities.
+- Company-wide flag (`known_sponsorship=no`, skip before JD) ONLY
+  on a blanket company-voice quote with no per-position qualifier,
+  e.g. "Mindex is unable to sponsor employment visas at this time",
+  "We do not sponsor H1B visas". Report the exact quote to Friday;
+  Friday sets the flag.
+- Per-role wording ("for this position", "must be authorized
+  without sponsorship" as a role requirement, a staffing firm's
+  client bar, exceptions for some candidates) = gate that posting
+  out with the quote as reason, company stays `unknown`, future
+  postings from that company are opened and judged on their own JD.
+- `ops_check_company` hard_bar therefore means blanket-flagged
+  only; `unknown` companies always get their JD read.
