@@ -274,6 +274,7 @@ def test_default_date_falls_back_to_latest_scraped(client):
 
 @pytest.mark.parametrize("action,target", [
     ("approve", "gated"), ("reject", "gated_out"), ("skip", "skipped"),
+    ("completed", "submitted"),
 ])
 def test_needs_human_transitions_write_event(client, action, target):
     c, pool = client
@@ -283,7 +284,9 @@ def test_needs_human_transitions_write_event(client, action, target):
     assert r.status_code == 303
     update_sql, update_params = pool.calls[0]
     assert "needs_human_reason = NULL" in update_sql
-    assert update_params == (action, action, target, "", action, APP_ID)
+    assert update_params == (action, action, target, action, action,
+                             action, "", "", "", action, APP_ID)
+    assert "submitted_at = CASE" in update_sql
     assert "human_answer" in update_sql
     # Regression Dec 30: uncast params in jsonb_build_object raised
     # psycopg IndeterminateDatatype -> approve 500. Mock pool never
@@ -500,5 +503,6 @@ def test_needs_human_segregated_sections(client):
     for text in ("Antigravity-retryable", "Friday-portal-or-email",
                  "Omkar-answer", "Omkar-manual", "Open apply link",
                  "https://example.com/apply/1", "Reason — why waiting",
-                 "reCAPTCHA gate", "#bucket-omkar_manual"):
+                 "reCAPTCHA gate", "#bucket-omkar_manual",
+                 "Mark completed / submitted", "/completed"):
         assert text in r.text, text

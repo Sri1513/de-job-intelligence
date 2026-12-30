@@ -65,6 +65,8 @@ NEEDS_HUMAN_ACTIONS = {
     "approve": "gated",
     "reject": "gated_out",
     "skip": "skipped",
+    # Omkar did it himself (Omkar-manual bucket) -> submitted.
+    "completed": "submitted",
 }
 NEEDS_HUMAN_LABELS = {
     "rtr_signature": "RTR signature needed",
@@ -558,6 +560,7 @@ async def needs_human_action(request: Request) -> Response:
     target = NEEDS_HUMAN_ACTIONS[action]
     form = await request.form()
     answer = str(form.get("answer", "")).strip()[:2000]
+    confirmation = str(form.get("confirmation", "")).strip()[:500]
     pool = get_ops_dashboard_pool()
     with pool.connection() as conn:
         conn.row_factory = dict_row
@@ -575,6 +578,14 @@ async def needs_human_action(request: Request) -> Response:
                 "WHEN %s = 'approve' AND resume_artifact_id IS NOT NULL "
                 "THEN 'resume_ready' ELSE %s END, "
                 "needs_human_reason = NULL, claimed_by = NULL, "
+                # Completed = Omkar submitted it manually himself.
+                "submitted_at = CASE WHEN %s = 'completed' "
+                "THEN now() ELSE submitted_at END, "
+                "submission_channel = CASE WHEN %s = 'completed' "
+                "THEN 'external_ats' ELSE submission_channel END, "
+                "confirmation_ref = CASE WHEN %s = 'completed' "
+                "AND %s::text <> '' THEN %s::text "
+                "ELSE confirmation_ref END, "
                 # ::text casts required: jsonb_build_object is
                 # variadic-any, untyped params raise
                 # IndeterminateDatatype (Dec 30 approve 500).
@@ -585,7 +596,8 @@ async def needs_human_action(request: Request) -> Response:
                 "WHERE id = %s AND (status = 'needs_human' "
                 "OR needs_human_reason IS NOT NULL) "
                 "RETURNING id, status",
-                (action, action, target, answer, action, app_id),
+                (action, action, target, action, action, action,
+                 confirmation, confirmation, answer, action, app_id),
             )
             row = cur.fetchone()
             if row:
