@@ -453,15 +453,50 @@ def test_needs_human_page_shows_why_question_options(client):
         "company_normalized": "acme", "title_snapshot": "Data Engineer",
         "source_snapshot": "linkedin", "needs_human_reason": "custom_question",
         "last_error_code": None, "last_error_message": "Step 3 asks shift",
-        "updated_at": None, "recipient_email": None, "submit_url": None,
+        "updated_at": None, "recipient_email": None, "submit_url": "https://example.com/apply/1",
         "needs_human_detail": {"blocker": "TalentGlade Step 3: shift?",
                                "question": "Which shift?",
                                "options": ["Approve: any shift", "Reject"]},
     }])]
     r = c.get("/needs-human", headers=AUTH)
     assert r.status_code == 200
-    for text in ("Why waiting", "Form question needs your answer",
+    for text in ("Reason — why waiting", "Form question needs your answer",
                  "TalentGlade Step 3: shift?", "What I need from you",
                  "Which shift?", "Approve: any shift",
                  "Approve &amp; resume", "re-queued at gate"):
+        assert text in r.text, text
+
+
+def test_needs_human_segregated_sections(client):
+    from src.ops_dashboard.app import classify_needs_human
+    assert classify_needs_human({"needs_human_reason": "login_expired",
+        "blocker": "Workday account creation"}) == "friday_email"
+    assert classify_needs_human({"needs_human_reason": "custom_question",
+        "blocker": "Please retry the submit step"}) == "antigravity_retryable"
+    assert classify_needs_human({"needs_human_reason": "login_expired",
+        "blocker": "Antigravity has no Gmail access"}) == "friday_email"
+    assert classify_needs_human({"needs_human_reason": "custom_question",
+        "blocker": "years of DBT?"}) == "omkar_answer"
+    assert classify_needs_human({"needs_human_reason": "captcha_blocked",
+        "blocker": "reCAPTCHA"}) == "omkar_manual"
+    assert classify_needs_human({"needs_human_reason": "login_expired",
+        "blocker": "Apply redirects to talent community"}) == "omkar_manual"
+    c, pool = client
+    pool.script = [("needs_human_detail", [{
+        "application_id": APP_ID, "status": "needs_human",
+        "company_normalized": "acme", "title_snapshot": "Data Engineer",
+        "source_snapshot": "linkedin_job",
+        "needs_human_reason": "captcha_blocked",
+        "last_error_code": None, "last_error_message": "reCAPTCHA",
+        "updated_at": None, "recipient_email": None, "submit_url": "https://example.com/apply/1",
+        "needs_human_detail": {"blocker": "reCAPTCHA gate",
+                               "question": "Complete manually or skip?",
+                               "options": []},
+    }])]
+    r = c.get("/needs-human", headers=AUTH)
+    assert r.status_code == 200
+    for text in ("Antigravity-retryable", "Friday-portal-or-email",
+                 "Omkar-answer", "Omkar-manual", "Open apply link",
+                 "https://example.com/apply/1", "Reason — why waiting",
+                 "reCAPTCHA gate", "#bucket-omkar_manual"):
         assert text in r.text, text
