@@ -81,10 +81,12 @@ NEEDS_HUMAN_LABELS = {
 # Segregated Needs Human sections (Omkar 2026-12-30): who resolves it.
 NEEDS_HUMAN_SECTIONS = [
     ("antigravity_retryable", "🤖 Antigravity-retryable",
-     "Account/login steps Antigravity retries itself with the vault — "
-     "no action from you."),
-    ("friday_email", "✉️ Friday-email",
-     "Feed/recruiter emails Friday sends via Gmail — no action from you."),
+     "Retry cases only — you initiate the retry, Antigravity does "
+     "not auto-retry or loop."),
+    ("friday_email", "✉️ Friday-portal-or-email",
+     "Friday steps in first: native-Chrome portal apply (vault "
+     "password) or feed/recruiter email via Gmail — no action "
+     "from you unless she also cannot get through."),
     ("omkar_answer", "💬 Omkar-answer",
      "Needs your answer/decision below — Approve saves it and the "
      "pipeline resumes with it."),
@@ -96,7 +98,9 @@ _MANUAL_SIGNALS = ("captcha", "recaptcha", "datadome", "prohibit",
                    "ai tools", "redirect", "no form", "talent community",
                    "complete manually", "apply manually", "essay")
 _FRIDAY_SIGNALS = ("no gmail", "friday via gmail", "friday should send",
-                   "sent by friday")
+                   "sent by friday", "account creation", "create account",
+                   "sign in", "login", "waf", "bot screen", "form bounce")
+_RETRY_SIGNALS = ("retry", "try again")
 
 
 def classify_needs_human(row: dict) -> str:
@@ -106,12 +110,13 @@ def classify_needs_human(row: dict) -> str:
                      "last_error_message")).lower()
     if reason == "captcha_blocked" or any(s in text for s in _MANUAL_SIGNALS):
         return "omkar_manual"
-    if any(s in text for s in _FRIDAY_SIGNALS) or (
+    if any(s in text for s in _RETRY_SIGNALS):
+        return "antigravity_retryable"
+    if reason == "login_expired" or any(
+            s in text for s in _FRIDAY_SIGNALS) or (
             row.get("source_snapshot") == "linkedin_feed"
             and row.get("recipient_email")):
         return "friday_email"
-    if reason == "login_expired":
-        return "antigravity_retryable"
     return "omkar_answer"
 
 

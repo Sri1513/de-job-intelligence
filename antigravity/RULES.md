@@ -169,3 +169,53 @@ application at `gated` — on resume, read that answer first.
   postings from that company are opened and judged on their own JD.
 - `ops_check_company` hard_bar therefore means blanket-flagged
   only; `unknown` companies always get their JD read.
+
+## Permission popups / allowlist (Omkar, Dec 30, 2026)
+
+- Auto-approve is an allowlist, never Turbo preset and never a
+  wildcard (`execute_url(*)`, `write_file(*)`): Turbo also
+  unrestricts terminal/filesystem, and a wildcard lets any steered
+  page act on banking/email.
+- Pre-granted: ATS/job domains via `execute_url(domain)` (matches
+  domain + subdomains) and `write_file(C:\job-ops)` /
+  `read_file(C:\job-ops)` for runtime state/logs. Before each
+  apply batch, Friday extracts domains from `resume_ready`
+  apply_urls and ensures grants exist; company career domains
+  cannot be pre-seeded generically.
+- Add grants via Settings UI (Browser Actuation / File Access
+  Rules) or by editing `~/.gemini/config/config.json` ONLY with
+  Antigravity fully closed, with a verified non-empty backup and
+  atomic replace. Editing it while Antigravity runs truncated the
+  file once (Dec 30) and the app rewrites it from memory on the
+  next grant change, silently dropping external edits.
+- File-upload prompts may still ask once even on allowed domains:
+  park that one application `needs_human` with the exact popup
+  text, continue the rest of the batch, never idle-loop on it.
+
+## Friday steps in before Omkar manual (Omkar, Dec 30, 2026)
+
+- When Antigravity cannot submit an application, store the blocker
+  in the ops DB (`needs_human` + `extra.needs_human_detail`):
+  exact site/step/field verbatim, apply URL, human question and
+  options, and whether it is retryable or not-doing-at-all. Never
+  chat-only, never a bare reason code, never silently dropped.
+- Retry is Omkar-initiated only: if the blocker is asking for a
+  retry, do not auto-retry and do not loop — Omkar steps in and
+  initiates the retry himself.
+- If it is not doing it at all (portal login / account creation /
+  WAF / form bounce Antigravity cannot pass), Friday steps in at
+  the next stage before Omkar manual: she opens the apply URL in
+  a new tab in Omkar's native Chrome via the Muse browser
+  extension — the native signed-in Chrome session may pass gates
+  Antigravity cannot — and applies as she usually applies, with
+  the profile and tailored PDF. One bounded attempt, no loop.
+- Account passwords: unique temporary password per site, encrypted
+  vault only (DPAPI on MSI / secure vault), metadata only
+  (company/site/username/date) in ops + vault index, so Omkar can
+  retrieve it later. Never plaintext in chat/DB/git/logs.
+- Forward to Omkar manual only when Friday also cannot get
+  through: captcha, AI-prohibited JD, no form, or a decision only
+  he can make (RTR/salary/documents). Exact blocker + link always.
+- Segregation: Antigravity-retryable (Omkar initiates retry) /
+  Friday-portal-or-email / Omkar-answer / Omkar-manual.
+  Feed-email roles are Friday's, never needs_human.
