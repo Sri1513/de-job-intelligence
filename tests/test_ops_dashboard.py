@@ -199,7 +199,7 @@ def test_split_queues_hit_separate_tables(client):
     assert "Missing Skills" in r.text and "Actions" in r.text
     assert "<details" in r.text and "Job description" in r.text
     assert "Personal Notes" in r.text and "Save notes" in r.text and "🚫 Gated out" in r.text
-    assert "Gated out: Unable to sponsor visas" in r.text
+    assert "Gated out — reason: Unable to sponsor visas" in r.text
     assert "Build pipelines with Spark" in r.text
     sql, params = pool.calls[-1]
     assert "ops.linkedin_feed_posts" not in sql
@@ -228,6 +228,31 @@ def test_split_queues_hit_separate_tables(client):
     r = c.get("/queue/feed?date=all", headers=AUTH)
     assert r.status_code == 200 and "A Recruiter" in r.text
     assert "72%" in r.text and "Sponsors" in r.text
+
+    # Feed gated_out must show status + exact reason, not plain "Not emailed".
+    pool.script = [("ops.linkedin_feed_posts", [{
+        "application_id": APP_ID, "status": "gated_out",
+        "gate_reason": "Visa: USC / GC Only",
+        "skill_match_score": None, "priority_score": None,
+        "submitted_at": None, "needs_human_reason": None,
+        "title": "Azure Data Engineer", "company": "Succor Example",
+        "location_raw": "Hamilton, NJ", "author_name": "A Recruiter",
+        "author_headline": "Hiring", "contact_email": "rav@example.com",
+        "has_email": True, "post_url": "https://example.com/p/2",
+        "effective_posted_at": None, "scraped_at": None,
+        "match_extra": None, "known_sponsorship": None,
+        "blocked_until": None, "block_reason": None,
+        "outreach_sent_at": None, "outreach_status": None,
+        "outreach_to": None, "follow_up_due_at": None,
+        "follow_up_count": 0, "engagement_likes": 0,
+        "engagement_comments": 0,
+        "description": "Visa: USC / GC Only",
+    }])]
+    r = c.get("/queue/feed?status=gated_out&date=all", headers=AUTH)
+    assert r.status_code == 200
+    assert "Status: gated_out" in r.text
+    assert "Gated out — reason: Visa: USC / GC Only" in r.text
+    assert "Not emailed — gated out" in r.text
     assert "✉ Email sent" in r.text and "bg-green-600" in r.text
     assert "Status: submitted" not in r.text
     assert "Follow-up due" in r.text and "✅ Applied" not in r.text
