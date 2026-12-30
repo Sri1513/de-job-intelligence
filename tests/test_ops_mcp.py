@@ -452,3 +452,15 @@ def test_complete_submitted_requires_recorded_fields(ops_client):
         result = call_tool(client, "ops_complete_batch",
                            {"agent": "antigravity", "items": [item]})
         assert result["results"][0]["status"] == "error", item
+    # {} = no new/nonstandard fields: allowed (token-saving rule).
+    # Standard profile fields alone are stripped server-side.
+    for answers in ({}, {"email": "x@example.com", "First Name": "Sri",
+                          "linkedin_url": "https://example.com/in/x"}):
+        pool.script = [("UPDATE ops.applications", {"id": APP_ID})]
+        result = call_tool(client, "ops_complete_batch", {
+            "agent": "antigravity",
+            "items": [{"application_id": APP_ID, "outcome": "submitted",
+                       "channel": "external_ats",
+                       "confirmation_ref": "CONF-1",
+                       "form_answers": answers}]})
+        assert result["results"][0]["status"] == "submitted", answers

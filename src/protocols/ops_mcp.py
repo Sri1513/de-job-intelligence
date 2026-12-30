@@ -175,8 +175,11 @@ OPS_TOOLS = [
             "reason (required for needs_human),confirmation_ref,"
             "channel,recipient_email,error_code,form_answers}. "
             "Submitted formal (non-recruiter_email) items REQUIRE "
-            "channel, confirmation_ref and non-empty form_answers "
-            "{field label: exact submitted value} (never passwords). "
+            "channel, confirmation_ref and form_answers with ONLY "
+            "new/nonstandard fields {field label: exact submitted "
+            "value} -- skip standard profile fields (name/email/"
+            "phone/address/links/resume/education/EEO) to save "
+            "tokens; send {} when there were none. Never passwords. "
             "Clears leases, "
             "writes events. Returns per-item status."
         ),
@@ -681,20 +684,50 @@ def _complete_one(cur, agent, item):
                 for v in obj:
                     _check_keys(v)
         _check_keys(form_answers)
+    if form_answers:
+        # Omkar Dec 30 (token-saving revision): store ONLY new /
+        # nonstandard fields. Standard profile fields are already in
+        # the canonical profile; repeating them burns tokens and adds
+        # nothing. Strip them server-side too, so a chatty agent
+        # cannot bloat the snapshot. Decision/custom answers
+        # (sponsorship, salary, skill years, essays, consents, any
+        # value differing from the standard profile) are kept.
+        import re as _re
+        _standard = {
+            "name", "first name", "last name", "full name",
+            "legal name", "preferred name", "email", "email address",
+            "phone", "phone number", "mobile", "address",
+            "street address", "city", "state", "zip", "zip code",
+            "postal code", "country", "linkedin", "linkedin url",
+            "github", "github url", "portfolio", "portfolio url",
+            "website", "resume", "resume file", "cv", "cover letter file",
+            "current employer", "current company", "current title",
+            "current job title", "education", "degree", "school",
+            "university", "gender", "ethnicity", "race",
+            "veteran status", "protected veteran status",
+            "disability", "disability status",
+        }
+        form_answers = {
+            k: v for k, v in form_answers.items()
+            if _re.sub(r"[^a-z0-9]+", " ", str(k).lower()).strip()
+            not in _standard
+        }
     if outcome == "submitted" and channel != "recruiter_email":
-        # Omkar Dec 30: every submitted field must be recorded so he can
-        # see exactly what was sent. Feed/recruiter email is exempt:
-        # the outreach row holds subject/body/attachment.
+        # Feed/recruiter email is exempt: the outreach row holds
+        # subject/body/attachment. form_answers key must be present
+        # ({} = no new/nonstandard fields) so "none" is explicit and
+        # distinguishable from "forgot to record".
         if not channel:
             raise OpsArgumentError("submitted requires channel")
         if not confirmation_ref:
             raise OpsArgumentError(
                 "submitted requires confirmation_ref (confirmation "
                 "text/reference shown by the portal)")
-        if not form_answers:
+        if form_answers is None:
             raise OpsArgumentError(
                 "submitted requires form_answers = {field label: exact "
-                "submitted value} for every field submitted")
+                "submitted value} for NEW/nonstandard fields only "
+                "(skip standard profile fields; send {} if none)")
 
     cur.execute(
         "UPDATE ops.applications SET "

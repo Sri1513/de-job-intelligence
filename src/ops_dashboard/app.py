@@ -457,6 +457,8 @@ def application_detail(app_id: str) -> dict | None:
         "app": app_row, "posting": posting, "feed": feed,
         "artifact": artifact, "outreach": outreach,
         "events": events, "interviews": interviews,
+        "form_answers_recorded":
+            app_row.get("form_answers_snapshot") is not None,
         "form_answers": [
             {"field": str(k), "value": v if isinstance(v, str)
              else json.dumps(v, default=str)}

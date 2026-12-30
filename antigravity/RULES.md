@@ -220,24 +220,30 @@ application at `gated` — on resume, read that answer first.
   Friday-portal-or-email / Omkar-answer / Omkar-manual.
   Feed-email roles are Friday's, never needs_human.
 
-## Submitted fields recording (Omkar, Dec 30, 2026)
+## Submitted fields recording (Omkar, Dec 30, 2026 — token-saving)
 
-- Record EVERY field submitted, correctly, for every application:
-  in `ops_complete_batch`, a `submitted` item (any channel except
+- Store ONLY new / nonstandard fields. Do NOT record every column:
+  standard profile fields are already in the canonical profile and
+  repeating them burns tokens. SKIP: name, email, phone, address,
+  LinkedIn/GitHub/portfolio links, resume file name, current/past
+  employer+title, education, EEO/demographic answers.
+- In `ops_complete_batch`, a `submitted` item (any channel except
   `recruiter_email`, which Friday sends) MUST include `channel`,
   `confirmation_ref` (exact confirmation text/reference), and
-  `form_answers` = {field label as shown on the form: exact value
-  submitted} — name/email/phone/address, links, resume file name,
-  cover letter, sponsorship/authorization, salary/compensation,
-  availability, skill years, every custom question, EEO/demographic
-  answers, and checkboxes/consents ticked.
-- Capture the values as you fill (deterministic DOM read-back before
-  the final submit click where possible), not from memory after.
+  `form_answers` = {field label as shown: exact value submitted}
+  for new/nonstandard fields only: every custom question, skill
+  years, salary/compensation entered, sponsorship/authorization
+  answer, availability/start/relocation/shift answers, cover-letter
+  or essay text, specific consents ticked, the human_answer used,
+  and anything not in the canonical profile or differing from the
+  standard value. No new fields? Send `form_answers: {}` — explicit
+  "none", never omit the key. Server also strips standard fields.
+- Capture those values as you fill (deterministic DOM read-back
+  before the final submit click where possible), not from memory.
 - NEVER put a password/secret/token/SSN/DOB in `form_answers` —
   server rejects it; passwords stay in the encrypted vault only.
 - Server rejects `submitted` without channel + confirmation_ref +
-  non-empty form_answers. No confirmation + no recorded answers =
-  not submitted; report honestly instead of guessing values.
-- Friday's native-Chrome portal applies follow the same rule and
-  record the same snapshot in the ops DB; Omkar sees it on the
-  application detail page under "Submitted fields & answers".
+  form_answers key. No confirmation = not submitted; report
+  honestly instead of guessing values.
+- Friday's native-Chrome portal applies follow the same rule;
+  Omkar sees new/nonstandard fields on the application detail page.
