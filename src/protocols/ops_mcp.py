@@ -173,7 +173,11 @@ OPS_TOOLS = [
             "Report outcomes for claimed applications: items of "
             "{application_id,outcome:submitted|failed|needs_human,"
             "reason (required for needs_human),confirmation_ref,"
-            "channel,recipient_email,error_code}. Clears leases, "
+            "channel,recipient_email,error_code,form_answers}. "
+            "Submitted formal (non-recruiter_email) items REQUIRE "
+            "channel, confirmation_ref and non-empty form_answers "
+            "{field label: exact submitted value} (never passwords). "
+            "Clears leases, "
             "writes events. Returns per-item status."
         ),
         "inputSchema": {
@@ -661,6 +665,36 @@ def _complete_one(cur, agent, item):
     form_answers = item.get("form_answers")
     if form_answers is not None and not isinstance(form_answers, dict):
         raise OpsArgumentError("form_answers must be an object")
+    if form_answers:
+        # Never persist secrets in the answers snapshot.
+        def _check_keys(obj):
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    lk = str(k).lower()
+                    if any(t in lk for t in ("password", "passwd", "secret",
+                            "token", "ssn", "social_security", "date_of_birth",
+                            "dob")):
+                        raise OpsArgumentError(
+                            f"form_answers must not contain secret field {k!r}")
+                    _check_keys(v)
+            elif isinstance(obj, list):
+                for v in obj:
+                    _check_keys(v)
+        _check_keys(form_answers)
+    if outcome == "submitted" and channel != "recruiter_email":
+        # Omkar Dec 30: every submitted field must be recorded so he can
+        # see exactly what was sent. Feed/recruiter email is exempt:
+        # the outreach row holds subject/body/attachment.
+        if not channel:
+            raise OpsArgumentError("submitted requires channel")
+        if not confirmation_ref:
+            raise OpsArgumentError(
+                "submitted requires confirmation_ref (confirmation "
+                "text/reference shown by the portal)")
+        if not form_answers:
+            raise OpsArgumentError(
+                "submitted requires form_answers = {field label: exact "
+                "submitted value} for every field submitted")
 
     cur.execute(
         "UPDATE ops.applications SET "
@@ -708,7 +742,8 @@ def _complete_one(cur, agent, item):
                         "error_code": error_code,
                         "blocker": error_message,
                         "human_question": human_question,
-                        "human_options": human_options}),
+                        "human_options": human_options,
+                        "form_answers_fields": sorted(form_answers or {})}),
         ),
     )
     return {"application_id": app_id, "status": outcome}

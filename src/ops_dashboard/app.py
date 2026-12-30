@@ -457,9 +457,11 @@ def application_detail(app_id: str) -> dict | None:
         "app": app_row, "posting": posting, "feed": feed,
         "artifact": artifact, "outreach": outreach,
         "events": events, "interviews": interviews,
-        "form_answers": json.dumps(
-            app_row.get("form_answers_snapshot"), indent=2, default=str
-        ) if app_row.get("form_answers_snapshot") else None,
+        "form_answers": [
+            {"field": str(k), "value": v if isinstance(v, str)
+             else json.dumps(v, default=str)}
+            for k, v in (app_row.get("form_answers_snapshot") or {}).items()
+        ],
     }
 
 

@@ -337,6 +337,7 @@ def test_detail_assembly(client):
     r = c.get(f"/applications/{APP_ID}", headers=AUTH)
     assert r.status_code == 200
     assert "CONF-1" in r.text and "Resume.pdf" in r.text
+    assert "Submitted fields" in r.text and "sponsorship" in r.text
     assert f"/artifacts/{ART_ID}" in r.text
 
 

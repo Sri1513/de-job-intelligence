@@ -316,7 +316,9 @@ def test_complete_submitted_writes_event_and_clears_lease(ops_client):
     result = call_tool(client, "ops_complete_batch", {
         "agent": "antigravity",
         "items": [{"application_id": APP_ID, "outcome": "submitted",
-                   "confirmation_ref": "CONF-1", "channel": "external_ats"}],
+                   "confirmation_ref": "CONF-1", "channel": "external_ats",
+                   "form_answers": {"sponsorship": "Yes",
+                                    "resume": "Sri Omkar - Data Engineer.pdf"}}],
     })
     assert result["results"] == [
         {"application_id": APP_ID, "status": "submitted"}
@@ -432,3 +434,21 @@ def test_config_version_match_and_mismatch(ops_client, monkeypatch, tmp_path):
         "name": "ops_get_config_version", "arguments": {},
     })
     assert response.status_code == 503
+
+
+def test_complete_submitted_requires_recorded_fields(ops_client):
+    client, pool = ops_client
+    pool.script = [("UPDATE ops.applications", {"id": APP_ID})]
+    for item in (
+        {"application_id": APP_ID, "outcome": "submitted",
+         "channel": "external_ats", "confirmation_ref": "CONF-1"},
+        {"application_id": APP_ID, "outcome": "submitted",
+         "channel": "external_ats",
+         "form_answers": {"sponsorship": "Yes"}},
+        {"application_id": APP_ID, "outcome": "submitted",
+         "channel": "linkedin_easy_apply", "confirmation_ref": "sent",
+         "form_answers": {"password": "nope"}},
+    ):
+        result = call_tool(client, "ops_complete_batch",
+                           {"agent": "antigravity", "items": [item]})
+        assert result["results"][0]["status"] == "error", item
