@@ -512,6 +512,24 @@ def test_needs_human_segregated_sections(client):
         "blocker": "reCAPTCHA"}) == "omkar_manual"
     assert classify_needs_human({"needs_human_reason": "login_expired",
         "blocker": "Apply redirects to talent community"}) == "omkar_manual"
+    # Friday-first WAF rows are Friday's, even stored captcha_blocked.
+    assert classify_needs_human({"needs_human_reason": "captcha_blocked",
+        "blocker": "NOT_DOING_AT_ALL -> FRIDAY_MUSE_CHROME_FIRST | "
+                   "Workday WAF Security Check",
+        "human_question": "Friday tries first via native Chrome "
+                          "Muse extension."}) == "friday_email"
+    assert classify_needs_human({"needs_human_reason": "captcha_blocked",
+        "blocker": "Workday WAF blocked headless Chrome"}) == "friday_email"
+    # True manual challenges stay Omkar's.
+    assert classify_needs_human({"needs_human_reason": "captcha_blocked",
+        "blocker": "HTTP 403 + DataDome CAPTCHA"}) == "omkar_manual"
+    assert classify_needs_human({"needs_human_reason": "login_expired",
+        "blocker": "DO_NOT_RETRY | AI-prohibited warning in JD",
+        "human_question": "Manual apply or skip?"}) == "omkar_manual"
+    # A redirect mention alone is a decision, not manual work.
+    assert classify_needs_human({"needs_human_reason": "citizen_gc_only",
+        "blocker": "role-only no-sponsorship hard bar, redirected",
+        "human_question": "Confirm skip?"}) == "omkar_answer"
     c, pool = client
     pool.script = [("needs_human_detail", [{
         "application_id": APP_ID, "status": "needs_human",
