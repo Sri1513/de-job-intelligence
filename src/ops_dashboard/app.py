@@ -78,6 +78,41 @@ NEEDS_HUMAN_LABELS = {
     "no_email_dm_required": "No recruiter email — DM decision needed",
     "reply_needs_review": "Recruiter replied — review needed",
 }
+# Segregated Needs Human sections (Omkar 2026-12-30): who resolves it.
+NEEDS_HUMAN_SECTIONS = [
+    ("antigravity_retryable", "🤖 Antigravity-retryable",
+     "Account/login steps Antigravity retries itself with the vault — "
+     "no action from you."),
+    ("friday_email", "✉️ Friday-email",
+     "Feed/recruiter emails Friday sends via Gmail — no action from you."),
+    ("omkar_answer", "💬 Omkar-answer",
+     "Needs your answer/decision below — Approve saves it and the "
+     "pipeline resumes with it."),
+    ("omkar_manual", "🖐️ Omkar-manual",
+     "Captcha, AI-prohibited, or no-form cases only you can do "
+     "manually — or Reject/Skip."),
+]
+_MANUAL_SIGNALS = ("captcha", "recaptcha", "datadome", "prohibit",
+                   "ai tools", "redirect", "no form", "talent community",
+                   "complete manually", "apply manually", "essay")
+_FRIDAY_SIGNALS = ("no gmail", "friday via gmail", "friday should send",
+                   "sent by friday")
+
+
+def classify_needs_human(row: dict) -> str:
+    reason = row.get("needs_human_reason") or ""
+    text = " ".join(str(row.get(k) or "") for k in
+                    ("blocker", "human_question",
+                     "last_error_message")).lower()
+    if reason == "captcha_blocked" or any(s in text for s in _MANUAL_SIGNALS):
+        return "omkar_manual"
+    if any(s in text for s in _FRIDAY_SIGNALS) or (
+            row.get("source_snapshot") == "linkedin_feed"
+            and row.get("recipient_email")):
+        return "friday_email"
+    if reason == "login_expired":
+        return "antigravity_retryable"
+    return "omkar_answer"
 
 
 # ---------------------------------------------------------------- auth
@@ -495,8 +530,14 @@ async def needs_human_page(request: Request) -> HTMLResponse:
         r["blocker"] = detail.get("blocker") or r.get("last_error_message")
         r["human_question"] = detail.get("question")
         r["human_options"] = detail.get("options") or []
+        r["section"] = classify_needs_human(r)
+    sections = [
+        {"key": key, "title": title, "desc": desc,
+         "rows": [r for r in rows if r["section"] == key]}
+        for key, title, desc in NEEDS_HUMAN_SECTIONS
+    ]
     return templates.TemplateResponse(
-        request, "needs_human.html", {"rows": rows}
+        request, "needs_human.html", {"rows": rows, "sections": sections}
     )
 
 
