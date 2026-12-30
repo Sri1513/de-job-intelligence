@@ -774,6 +774,34 @@ def tool_ops_report_run(arguments):
                     "VALUES (%s, %s, %s, %s, %s, %s)",
                     quota_values,
                 )
+            # Pipeline handoff (Omkar 2026-12-29): a finished scrape
+            # batch notifies Friday immediately via a deduped
+            # pipeline_notifications row + event. The VM watcher cron
+            # is the fallback if a run is never reported; dedupe_key
+            # makes double-firing a no-op.
+            if (agent == "antigravity" and run_type == "scrape"
+                    and status in ("succeeded", "partial")):
+                cur.execute(
+                    "INSERT INTO ops.pipeline_notifications "
+                    "(kind, dedupe_key, agent_run_id, payload) "
+                    "VALUES ('batch_done', 'batch_done:' || %s::text, %s, "
+                    "        %s::jsonb) "
+                    "ON CONFLICT (dedupe_key) DO NOTHING RETURNING id",
+                    (str(run_id), run_id, json.dumps({
+                        "items_attempted": counts["items_attempted"] or 0,
+                        "items_succeeded": counts["items_succeeded"] or 0,
+                        "items_failed": counts["items_failed"] or 0,
+                    })),
+                )
+                if cur.fetchone() is not None:
+                    cur.execute(
+                        "INSERT INTO ops.events "
+                        "(agent_run_id, event_type, actor, message, payload) "
+                        "VALUES (%s, 'pipeline_batch_done', 'antigravity', "
+                        "        'Antigravity scrape batch done; "
+                        "Friday notified', %s::jsonb)",
+                        (run_id, json.dumps({"agent_run_id": str(run_id)})),
+                    )
         conn.commit()
     return {"run_id": run_id, "status": status}
 
