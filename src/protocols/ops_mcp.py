@@ -46,7 +46,7 @@ from pathlib import Path
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from src.core.answer_bank import normalize_question
+from src.core.answer_bank import is_salary_amount_question, normalize_question
 from src.core.config import BASE_DIR, settings
 from src.core.database import get_ops_pool
 from src.protocols.scopes import ALL_SCOPES, scopes_for_request
@@ -675,6 +675,17 @@ def _complete_one(cur, agent, item):
             raise OpsArgumentError(
                 "needs_human requires human_options = list of choices "
                 "Omkar can pick (e.g. ['Approve: ...','Reject'])")
+    if outcome == "needs_human" and reason in (
+            "custom_question", "unagreed_salary") \
+            and is_salary_amount_question(human_question):
+        # Salary rule (Omkar Dec 30, 2026): canonical base salary in
+        # the private profile brief is ALWAYS the answer. Never park
+        # or ask for a salary amount. (Accepting a posted below-floor
+        # salary is not an amount question and still parks.)
+        raise OpsArgumentError(
+            "salary amount already decided by Omkar: use the "
+            "canonical base salary from the profile brief verbatim "
+            "and continue, do not ask again")
     if outcome == "needs_human" and reason == "custom_question":
         # Answer reuse (Omkar Dec 30): a question Omkar already
         # answered is never asked/waited on again. Reject the park
@@ -1042,9 +1053,7 @@ def _answer_bank_section():
                     "ORDER BY question_key")
                 rows = cur.fetchall()
     except Exception:
-        return "", ""
-    if not rows:
-        return "", ""
+        rows = []
     lines = [
         "", "", "## Answer bank (Omkar-approved, reuse verbatim)",
         "New questions Omkar already answered once. If a form asks "
@@ -1052,6 +1061,11 @@ def _answer_bank_section():
         "banked answer automatically -- never park needs_human for "
         "it, never ask/wait again. Only a genuinely new question "
         "stops for Omkar; his answer then joins this bank.",
+        "- Salary amount (current/desired/expected/base): ALWAYS the "
+        "canonical base salary in the profile brief above -- auto-use "
+        "every time, never park needs_human, never ask again. Only a "
+        "forced agreement accepting a posted salary below that floor "
+        "stops for Omkar.",
     ]
     for row in rows:
         q, a = (row["question_text"], row["answer"]) \

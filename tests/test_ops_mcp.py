@@ -422,13 +422,17 @@ def test_config_version_match_and_mismatch(ops_client, monkeypatch, tmp_path):
     profile.write_text("# Profile\nversion: 7\n\nbody\n", encoding="utf-8")
     monkeypatch.setattr(ops_mcp.settings, "OPS_PROFILE_PATH", str(profile))
 
-    current = call_tool(client, "ops_get_config_version", {"version": "7"})
-    assert current == {"version": "7", "current": True}
-
+    # Answer-bank section (incl. canonical salary rule) always ships,
+    # so the synced version always carries the +bank suffix.
     stale = call_tool(client, "ops_get_config_version", {"version": "6"})
-    assert stale["version"] == "7"
+    assert stale["version"].startswith("7+bank")
     assert stale["current"] is False
     assert "body" in stale["profile"]
+    assert "Salary amount" in stale["profile"]
+
+    current = call_tool(client, "ops_get_config_version",
+                        {"version": stale["version"]})
+    assert current == {"version": stale["version"], "current": True}
 
     missing = tmp_path / "nope.md"
     monkeypatch.setattr(ops_mcp.settings, "OPS_PROFILE_PATH", str(missing))
@@ -479,6 +483,31 @@ def test_answer_bank_normalize_and_bankable():
     assert not is_bankable("unagreed_salary", "Accept $88,920?", "yes")
     assert not is_bankable("rtr_signature", "Sign RTR?", "yes")
     assert not is_bankable("custom_question", "Your password?", "x")
+    # Salary amount is canonical/always (Omkar Dec 30): bankable and
+    # auto-used; accepting a posted below-floor salary is not.
+    from src.core.answer_bank import is_salary_amount_question
+    assert is_salary_amount_question("What is your desired base salary?")
+    assert is_salary_amount_question("Current compensation?")
+    assert not is_salary_amount_question(
+        "Accept the posted salary of $88,920?")
+    assert is_bankable("unagreed_salary",
+                       "Desired base salary?", "canonical")
+
+
+def test_salary_amount_park_rejected_never_asked(ops_client):
+    client, pool = ops_client
+    for reason in ("unagreed_salary", "custom_question"):
+        result = call_tool(client, "ops_complete_batch", {
+            "agent": "antigravity",
+            "items": [{"application_id": APP_ID, "outcome": "needs_human",
+                       "reason": reason,
+                       "error_message": "Form asks desired salary amount",
+                       "human_question": "What is your desired base salary?",
+                       "human_options": ["Approve: canonical", "Skip"]}],
+        })
+        assert result["results"][0]["status"] == "error", reason
+        assert "canonical base salary" in result["results"][0]["error"]
+    assert not any("UPDATE ops.applications" in c[0] for c in pool.calls)
 
 
 def test_complete_repeat_custom_question_rejected_with_banked(ops_client):

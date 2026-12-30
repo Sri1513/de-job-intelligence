@@ -7,8 +7,13 @@
 -- per-application human_answer, and ops_complete_batch rejects a
 -- repeat custom_question needs_human whose question is already
 -- banked (use the banked answer, do not ask/wait again).
--- Per-role decisions (salary/RTR/documents/citizen-only) are never
--- banked -- they stay per-application in extra.human_answer.
+-- Per-role decisions (RTR/documents/citizen-only, and accepting a
+-- posted below-floor salary) are never banked -- they stay
+-- per-application in extra.human_answer. Salary AMOUNT is canonical
+-- (Omkar Dec 30, 2026): always his base salary from the private
+-- profile brief, auto-used, never asked again. The amount is seeded
+-- into ops.answer_bank privately on the VM (key 'canonical base
+-- salary'), never written in this public migration.
 -- Idempotent. HOW TO RUN (VM): same psql pattern as 014-018.
 BEGIN;
 
