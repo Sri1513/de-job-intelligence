@@ -528,7 +528,8 @@ def test_needs_human_segregated_sections(client):
         "human_question": "Manual apply or skip?"}) == "omkar_manual"
     # A redirect mention alone is a decision, not manual work.
     assert classify_needs_human({"needs_human_reason": "citizen_gc_only",
-        "blocker": "role-only no-sponsorship hard bar, redirected",
+        "blocker": "role-only no-sponsorship hard bar, redirected "
+                   "to login.ibm.com account wall",
         "human_question": "Confirm skip?"}) == "omkar_answer"
     c, pool = client
     pool.script = [("needs_human_detail", [{

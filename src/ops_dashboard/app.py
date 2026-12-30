@@ -133,6 +133,12 @@ def classify_needs_human(row: dict) -> str:
     if any(s in text for s in _FRIDAY_FIRST_SIGNALS) and not any(
             s in text for s in _FRIDAY_FAILED_SIGNALS):
         return "friday_email"
+    # Hard-bar / decision rows are Omkar's call even when the note
+    # mentions a login wall in passing (e.g. login.ibm.com).
+    if reason in ("citizen_gc_only", "clearance_required",
+                  "rtr_signature", "personal_document_upload",
+                  "unagreed_salary", "reply_needs_review"):
+        return "omkar_answer"
     if any(s in text for s in _MANUAL_SIGNALS):
         return "omkar_manual"
     if any(s in text for s in _FRIDAY_PORTAL_SIGNALS):
