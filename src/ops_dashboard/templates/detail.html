@@ -34,10 +34,21 @@
    href="/artifacts/{{ artifact.id }}">Download exact PDF (hash-verified)</a>
 </section>{% endif %}
 
-{% if form_answers %}
 <section class="dj-glass-tile border border-slate-800 rounded-xl p-4 mb-4">
-<h2 class="font-semibold mb-2">Form answers snapshot</h2>
-<pre class="text-xs text-slate-400 whitespace-pre-wrap">{{ form_answers }}</pre></section>{% endif %}
+<h2 class="font-semibold mb-2">New / nonstandard submitted fields</h2>
+<p class="text-xs text-slate-500 mb-2">Standard profile fields (name/email/phone/address/links/resume/education/EEO) are not stored — token-saving rule, Dec 30, 2026.</p>
+{% if form_answers %}
+<table class="w-full text-sm">{% for a in form_answers %}
+<tr class="border-b border-slate-800/60"><td class="py-1.5 pr-4 text-slate-400 align-top w-1/3">{{ a.field }}</td>
+<td class="py-1.5 text-slate-200 whitespace-pre-wrap">{{ a.value }}</td></tr>{% endfor %}</table>
+{% elif form_answers_recorded and app.status in ("submitted", "verified") and app.submission_channel != "recruiter_email" %}
+<p class="text-sm text-slate-400">No new/nonstandard fields — standard profile fields only, nothing extra to store.</p>
+{% elif app.status in ("submitted", "verified") and app.submission_channel != "recruiter_email" %}
+<p class="text-sm text-amber-300">⚠ Not recorded — this application was submitted before field recording was enforced (Dec 30, 2026). Confirmation above is the proof of submission.</p>
+{% elif app.submission_channel == "recruiter_email" %}
+<p class="text-sm text-slate-400">Sent by recruiter email — see Outreach below for subject/body/attachment.</p>
+{% else %}<p class="text-sm text-slate-400">Nothing submitted yet.</p>{% endif %}
+</section>
 
 <section class="dj-glass-tile border border-slate-800 rounded-xl p-4 mb-4">
 <h2 class="font-semibold mb-2">Outreach</h2>

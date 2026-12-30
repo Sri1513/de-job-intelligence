@@ -46,6 +46,7 @@ from pathlib import Path
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from src.core.answer_bank import is_salary_amount_question, normalize_question
 from src.core.config import BASE_DIR, settings
 from src.core.database import get_ops_pool
 from src.protocols.scopes import ALL_SCOPES, scopes_for_request
@@ -153,7 +154,8 @@ OPS_TOOLS = [
         "description": (
             "Claim up to 20 applications (default status resume_ready) "
             "under a 15-minute lease so nothing double-submits. Returns "
-            "compact tasks incl. apply_url/recipient and resume "
+            "compact tasks incl. apply_url/recipient, human_answer/"
+            "human_question when Omkar already answered, and resume "
             "artifact {storage_uri,sha256} when present."
         ),
         "inputSchema": {
@@ -173,7 +175,14 @@ OPS_TOOLS = [
             "Report outcomes for claimed applications: items of "
             "{application_id,outcome:submitted|failed|needs_human,"
             "reason (required for needs_human),confirmation_ref,"
-            "channel,recipient_email,error_code}. Clears leases, "
+            "channel,recipient_email,error_code,form_answers}. "
+            "Submitted formal (non-recruiter_email) items REQUIRE "
+            "channel, confirmation_ref and form_answers with ONLY "
+            "new/nonstandard fields {field label: exact submitted "
+            "value} -- skip standard profile fields (name/email/"
+            "phone/address/links/resume/education/EEO) to save "
+            "tokens; send {} when there were none. Never passwords. "
+            "Clears leases, "
             "writes events. Returns per-item status."
         ),
         "inputSchema": {
@@ -233,7 +242,9 @@ OPS_TOOLS = [
         "description": (
             "Canonical profile sync. Pass your current version; "
             "returns {version,current:true} when up to date, else "
-            "{version,current:false,profile} with the full brief to "
+            "{version,current:false,profile} with the full brief plus "
+            "the canonical answer bank (Omkar-approved answers to new "
+            "questions: reuse verbatim, never ask again) appended, to "
             "replace your local copy."
         ),
         "inputSchema": {
@@ -554,6 +565,7 @@ _CLAIM_COLUMNS = [
     "lease_expires_at", "apply_url", "ats_platform", "recruiter_email",
     "post_url", "contact_email", "external_apply_url",
     "resume_storage_uri", "resume_sha256", "resume_file_name",
+    "human_answer", "human_question",
 ]
 
 
@@ -584,7 +596,9 @@ def tool_ops_claim_tasks(arguments):
         " j.apply_url, j.ats_platform, j.recruiter_email,"
         " f.post_url, f.contact_email, f.external_apply_url,"
         " r.storage_uri AS resume_storage_uri, r.sha256 AS resume_sha256,"
-        " r.file_name AS resume_file_name "
+        " r.file_name AS resume_file_name, "
+        " c.extra->>'human_answer' AS human_answer, "
+        " c.extra->'needs_human_detail'->>'question' AS human_question "
         "FROM claimed c "
         "LEFT JOIN ops.job_postings j ON j.id = c.job_posting_id "
         "LEFT JOIN ops.linkedin_feed_posts f ON f.id = c.feed_post_id "
@@ -609,6 +623,9 @@ def tool_ops_claim_tasks(arguments):
                     "recipient_email", "apply_url", "ats_platform",
                     "recruiter_email", "post_url", "contact_email",
                     "external_apply_url"):
+            if row.get(key):
+                task[key] = row[key]
+        for key in ("human_answer", "human_question"):
             if row.get(key):
                 task[key] = row[key]
         if row.get("resume_storage_uri"):
@@ -658,9 +675,102 @@ def _complete_one(cur, agent, item):
             raise OpsArgumentError(
                 "needs_human requires human_options = list of choices "
                 "Omkar can pick (e.g. ['Approve: ...','Reject'])")
+    if outcome == "needs_human" and reason in (
+            "custom_question", "unagreed_salary") \
+            and is_salary_amount_question(human_question):
+        # Salary rule (Omkar Dec 30, 2026): canonical base salary in
+        # the private profile brief is ALWAYS the answer. Never park
+        # or ask for a salary amount. (Accepting a posted below-floor
+        # salary is not an amount question and still parks.)
+        raise OpsArgumentError(
+            "salary amount already decided by Omkar: use the "
+            "canonical base salary from the profile brief verbatim "
+            "and continue, do not ask again")
+    if outcome == "needs_human" and reason == "custom_question":
+        # Answer reuse (Omkar Dec 30): a question Omkar already
+        # answered is never asked/waited on again. Reject the park
+        # and hand back the banked answer to use instead. Pre-019
+        # databases have no table: savepoint keeps the park working.
+        cur.execute("SAVEPOINT answer_bank")
+        try:
+            cur.execute(
+                "SELECT answer FROM ops.answer_bank "
+                "WHERE question_key = %s",
+                (normalize_question(human_question),),
+            )
+            banked = cur.fetchone()
+            cur.execute("RELEASE SAVEPOINT answer_bank")
+        except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT answer_bank")
+            banked = None
+        if banked:
+            answer = banked[0] if not isinstance(banked, dict) else banked["answer"]
+            raise OpsArgumentError(
+                "already answered by Omkar; reuse banked answer "
+                f"verbatim and continue, do not ask again: {answer}")
     form_answers = item.get("form_answers")
     if form_answers is not None and not isinstance(form_answers, dict):
         raise OpsArgumentError("form_answers must be an object")
+    if form_answers:
+        # Never persist secrets in the answers snapshot.
+        def _check_keys(obj):
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    lk = str(k).lower()
+                    if any(t in lk for t in ("password", "passwd", "secret",
+                            "token", "ssn", "social_security", "date_of_birth",
+                            "dob")):
+                        raise OpsArgumentError(
+                            f"form_answers must not contain secret field {k!r}")
+                    _check_keys(v)
+            elif isinstance(obj, list):
+                for v in obj:
+                    _check_keys(v)
+        _check_keys(form_answers)
+    if form_answers:
+        # Omkar Dec 30 (token-saving revision): store ONLY new /
+        # nonstandard fields. Standard profile fields are already in
+        # the canonical profile; repeating them burns tokens and adds
+        # nothing. Strip them server-side too, so a chatty agent
+        # cannot bloat the snapshot. Decision/custom answers
+        # (sponsorship, salary, skill years, essays, consents, any
+        # value differing from the standard profile) are kept.
+        import re as _re
+        _standard = {
+            "name", "first name", "last name", "full name",
+            "legal name", "preferred name", "email", "email address",
+            "phone", "phone number", "mobile", "address",
+            "street address", "city", "state", "zip", "zip code",
+            "postal code", "country", "linkedin", "linkedin url",
+            "github", "github url", "portfolio", "portfolio url",
+            "website", "resume", "resume file", "cv", "cover letter file",
+            "current employer", "current company", "current title",
+            "current job title", "education", "degree", "school",
+            "university", "gender", "ethnicity", "race",
+            "veteran status", "protected veteran status",
+            "disability", "disability status",
+        }
+        form_answers = {
+            k: v for k, v in form_answers.items()
+            if _re.sub(r"[^a-z0-9]+", " ", str(k).lower()).strip()
+            not in _standard
+        }
+    if outcome == "submitted" and channel != "recruiter_email":
+        # Feed/recruiter email is exempt: the outreach row holds
+        # subject/body/attachment. form_answers key must be present
+        # ({} = no new/nonstandard fields) so "none" is explicit and
+        # distinguishable from "forgot to record".
+        if not channel:
+            raise OpsArgumentError("submitted requires channel")
+        if not confirmation_ref:
+            raise OpsArgumentError(
+                "submitted requires confirmation_ref (confirmation "
+                "text/reference shown by the portal)")
+        if form_answers is None:
+            raise OpsArgumentError(
+                "submitted requires form_answers = {field label: exact "
+                "submitted value} for NEW/nonstandard fields only "
+                "(skip standard profile fields; send {} if none)")
 
     cur.execute(
         "UPDATE ops.applications SET "
@@ -708,7 +818,8 @@ def _complete_one(cur, agent, item):
                         "error_code": error_code,
                         "blocker": error_message,
                         "human_question": human_question,
-                        "human_options": human_options}),
+                        "human_options": human_options,
+                        "form_answers_fields": sorted(form_answers or {})}),
         ),
     )
     return {"application_id": app_id, "status": outcome}
@@ -932,11 +1043,47 @@ def _read_profile():
     return version, content
 
 
+def _answer_bank_section():
+    """(markdown section, hash) of banked answers; ('', '') pre-019."""
+    try:
+        with _ops_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT question_text, answer FROM ops.answer_bank "
+                    "ORDER BY question_key")
+                rows = cur.fetchall()
+    except Exception:
+        rows = []
+    lines = [
+        "", "", "## Answer bank (Omkar-approved, reuse verbatim)",
+        "New questions Omkar already answered once. If a form asks "
+        "the same question (same meaning, any wording), use the "
+        "banked answer automatically -- never park needs_human for "
+        "it, never ask/wait again. Only a genuinely new question "
+        "stops for Omkar; his answer then joins this bank.",
+        "- Salary amount (current/desired/expected/base): ALWAYS the "
+        "canonical base salary in the profile brief above -- auto-use "
+        "every time, never park needs_human, never ask again. Only a "
+        "forced agreement accepting a posted salary below that floor "
+        "stops for Omkar.",
+    ]
+    for row in rows:
+        q, a = (row["question_text"], row["answer"]) \
+            if isinstance(row, dict) else (row[0], row[1])
+        lines.append(f"- Q: {q} -> A: {a}")
+    section = "\n".join(lines) + "\n"
+    return section, _sha256(section)[:8]
+
+
 def tool_ops_get_config_version(arguments):
     client_version = arguments.get("version")
     if client_version is not None:
         client_version = _req_str(client_version, "version", 64)
     version, content = _read_profile()
+    section, bank_hash = _answer_bank_section()
+    if bank_hash:
+        version = f"{version}+bank{bank_hash}"
+        content = content.rstrip() + section
     if client_version == version:
         return {"version": version, "current": True}
     return {"version": version, "current": False, "profile": content}

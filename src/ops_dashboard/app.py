@@ -38,6 +38,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
+from src.core.answer_bank import is_bankable, normalize_question
 from src.core.config import settings
 from src.core.database import get_ops_dashboard_pool
 from src.core.ops_artifacts import (
@@ -65,6 +66,8 @@ NEEDS_HUMAN_ACTIONS = {
     "approve": "gated",
     "reject": "gated_out",
     "skip": "skipped",
+    # Omkar did it himself (Omkar-manual bucket) -> submitted.
+    "completed": "submitted",
 }
 NEEDS_HUMAN_LABELS = {
     "rtr_signature": "RTR signature needed",
@@ -457,9 +460,13 @@ def application_detail(app_id: str) -> dict | None:
         "app": app_row, "posting": posting, "feed": feed,
         "artifact": artifact, "outreach": outreach,
         "events": events, "interviews": interviews,
-        "form_answers": json.dumps(
-            app_row.get("form_answers_snapshot"), indent=2, default=str
-        ) if app_row.get("form_answers_snapshot") else None,
+        "form_answers_recorded":
+            app_row.get("form_answers_snapshot") is not None,
+        "form_answers": [
+            {"field": str(k), "value": v if isinstance(v, str)
+             else json.dumps(v, default=str)}
+            for k, v in (app_row.get("form_answers_snapshot") or {}).items()
+        ],
     }
 
 
@@ -554,10 +561,16 @@ async def needs_human_action(request: Request) -> Response:
     target = NEEDS_HUMAN_ACTIONS[action]
     form = await request.form()
     answer = str(form.get("answer", "")).strip()[:2000]
+    confirmation = str(form.get("confirmation", "")).strip()[:500]
     pool = get_ops_dashboard_pool()
     with pool.connection() as conn:
         conn.row_factory = dict_row
         with conn.cursor() as cur:
+            cur.execute(
+                "SELECT needs_human_reason, "
+                "extra->'needs_human_detail'->>'question' AS q "
+                "FROM ops.applications WHERE id = %s", (app_id,))
+            prior = cur.fetchone() or {}
             # Approve on a replied-under-review row keeps 'replied';
             # every action clears reason + lease. Only rows actually
             # awaiting a human move (idempotent double-tap = no-op).
@@ -571,6 +584,14 @@ async def needs_human_action(request: Request) -> Response:
                 "WHEN %s = 'approve' AND resume_artifact_id IS NOT NULL "
                 "THEN 'resume_ready' ELSE %s END, "
                 "needs_human_reason = NULL, claimed_by = NULL, "
+                # Completed = Omkar submitted it manually himself.
+                "submitted_at = CASE WHEN %s = 'completed' "
+                "THEN now() ELSE submitted_at END, "
+                "submission_channel = CASE WHEN %s = 'completed' "
+                "THEN 'external_ats' ELSE submission_channel END, "
+                "confirmation_ref = CASE WHEN %s = 'completed' "
+                "AND %s::text <> '' THEN %s::text "
+                "ELSE confirmation_ref END, "
                 # ::text casts required: jsonb_build_object is
                 # variadic-any, untyped params raise
                 # IndeterminateDatatype (Dec 30 approve 500).
@@ -581,9 +602,34 @@ async def needs_human_action(request: Request) -> Response:
                 "WHERE id = %s AND (status = 'needs_human' "
                 "OR needs_human_reason IS NOT NULL) "
                 "RETURNING id, status",
-                (action, action, target, answer, action, app_id),
+                (action, action, target, action, action, action,
+                 confirmation, confirmation, answer, action, app_id),
             )
             row = cur.fetchone()
+            if row and action == "approve" and is_bankable(
+                    prior.get("needs_human_reason"), prior.get("q"), answer):
+                # Canonical answer bank (Omkar Dec 30): a new question
+                # answered once is auto-reused, never asked again.
+                # Savepoint so a pre-019 database still approves.
+                cur.execute("SAVEPOINT bank")
+                try:
+                    cur.execute(
+                        "INSERT INTO ops.answer_bank (question_key, "
+                        "question_text, answer, source_application_id) "
+                        "VALUES (%s, %s, %s, %s) "
+                        "ON CONFLICT (question_key) DO UPDATE SET "
+                        "question_text = EXCLUDED.question_text, "
+                        "answer = EXCLUDED.answer, "
+                        "source_application_id = "
+                        "EXCLUDED.source_application_id, "
+                        "updated_at = now()",
+                        (normalize_question(prior["q"]), prior["q"],
+                         answer, app_id),
+                    )
+                    cur.execute("RELEASE SAVEPOINT bank")
+                except Exception:
+                    cur.execute("ROLLBACK TO SAVEPOINT bank")
+                    logger.warning("answer bank upsert failed (019?)")
             if row:
                 # Audit row; savepoint so a pre-016 database (no
                 # INSERT grant yet) still records the decision.

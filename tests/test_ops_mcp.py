@@ -280,6 +280,7 @@ def test_claim_uses_skip_locked_and_lease(ops_client):
         "external_apply_url": None,
         "resume_storage_uri": "private/resumes/app-1.pdf",
         "resume_sha256": "abc123", "resume_file_name": "Sri Omkar - Data Engineer.pdf",
+        "human_answer": "2 years", "human_question": "Years of dbt?",
     }])]
     result = call_tool(client, "ops_claim_tasks",
                        {"agent": "antigravity", "limit": 5})
@@ -290,6 +291,7 @@ def test_claim_uses_skip_locked_and_lease(ops_client):
     task = result["tasks"][0]
     assert task["application_id"] == "app-1"
     assert task["resume"]["sha256"] == "abc123"
+    assert task["human_answer"] == "2 years"  # Omkar already answered
     assert result["lease_minutes"] == 15
 
 
@@ -316,7 +318,9 @@ def test_complete_submitted_writes_event_and_clears_lease(ops_client):
     result = call_tool(client, "ops_complete_batch", {
         "agent": "antigravity",
         "items": [{"application_id": APP_ID, "outcome": "submitted",
-                   "confirmation_ref": "CONF-1", "channel": "external_ats"}],
+                   "confirmation_ref": "CONF-1", "channel": "external_ats",
+                   "form_answers": {"sponsorship": "Yes",
+                                    "resume": "Sri Omkar - Data Engineer.pdf"}}],
     })
     assert result["results"] == [
         {"application_id": APP_ID, "status": "submitted"}
@@ -418,13 +422,17 @@ def test_config_version_match_and_mismatch(ops_client, monkeypatch, tmp_path):
     profile.write_text("# Profile\nversion: 7\n\nbody\n", encoding="utf-8")
     monkeypatch.setattr(ops_mcp.settings, "OPS_PROFILE_PATH", str(profile))
 
-    current = call_tool(client, "ops_get_config_version", {"version": "7"})
-    assert current == {"version": "7", "current": True}
-
+    # Answer-bank section (incl. canonical salary rule) always ships,
+    # so the synced version always carries the +bank suffix.
     stale = call_tool(client, "ops_get_config_version", {"version": "6"})
-    assert stale["version"] == "7"
+    assert stale["version"].startswith("7+bank")
     assert stale["current"] is False
     assert "body" in stale["profile"]
+    assert "Salary amount" in stale["profile"]
+
+    current = call_tool(client, "ops_get_config_version",
+                        {"version": stale["version"]})
+    assert current == {"version": stale["version"], "current": True}
 
     missing = tmp_path / "nope.md"
     monkeypatch.setattr(ops_mcp.settings, "OPS_PROFILE_PATH", str(missing))
@@ -432,3 +440,107 @@ def test_config_version_match_and_mismatch(ops_client, monkeypatch, tmp_path):
         "name": "ops_get_config_version", "arguments": {},
     })
     assert response.status_code == 503
+
+
+def test_complete_submitted_requires_recorded_fields(ops_client):
+    client, pool = ops_client
+    pool.script = [("UPDATE ops.applications", {"id": APP_ID})]
+    for item in (
+        {"application_id": APP_ID, "outcome": "submitted",
+         "channel": "external_ats", "confirmation_ref": "CONF-1"},
+        {"application_id": APP_ID, "outcome": "submitted",
+         "channel": "external_ats",
+         "form_answers": {"sponsorship": "Yes"}},
+        {"application_id": APP_ID, "outcome": "submitted",
+         "channel": "linkedin_easy_apply", "confirmation_ref": "sent",
+         "form_answers": {"password": "nope"}},
+    ):
+        result = call_tool(client, "ops_complete_batch",
+                           {"agent": "antigravity", "items": [item]})
+        assert result["results"][0]["status"] == "error", item
+    # {} = no new/nonstandard fields: allowed (token-saving rule).
+    # Standard profile fields alone are stripped server-side.
+    for answers in ({}, {"email": "x@example.com", "First Name": "Sri",
+                          "linkedin_url": "https://example.com/in/x"}):
+        pool.script = [("UPDATE ops.applications", {"id": APP_ID})]
+        result = call_tool(client, "ops_complete_batch", {
+            "agent": "antigravity",
+            "items": [{"application_id": APP_ID, "outcome": "submitted",
+                       "channel": "external_ats",
+                       "confirmation_ref": "CONF-1",
+                       "form_answers": answers}]})
+        assert result["results"][0]["status"] == "submitted", answers
+
+
+# ------------------------------------------------------------- answer bank
+
+def test_answer_bank_normalize_and_bankable():
+    from src.core.answer_bank import is_bankable, normalize_question
+    assert normalize_question("How many YEARS of dbt??") == \
+        normalize_question("how many years of dbt")
+    assert is_bankable("custom_question", "Years of dbt?", "2")
+    # Per-role decisions are never banked/reused.
+    assert not is_bankable("unagreed_salary", "Accept $88,920?", "yes")
+    assert not is_bankable("rtr_signature", "Sign RTR?", "yes")
+    assert not is_bankable("custom_question", "Your password?", "x")
+    # Salary amount is canonical/always (Omkar Dec 30): bankable and
+    # auto-used; accepting a posted below-floor salary is not.
+    from src.core.answer_bank import is_salary_amount_question
+    assert is_salary_amount_question("What is your desired base salary?")
+    assert is_salary_amount_question("Current compensation?")
+    assert not is_salary_amount_question(
+        "Accept the posted salary of $88,920?")
+    assert is_bankable("unagreed_salary",
+                       "Desired base salary?", "canonical")
+
+
+def test_salary_amount_park_rejected_never_asked(ops_client):
+    client, pool = ops_client
+    for reason in ("unagreed_salary", "custom_question"):
+        result = call_tool(client, "ops_complete_batch", {
+            "agent": "antigravity",
+            "items": [{"application_id": APP_ID, "outcome": "needs_human",
+                       "reason": reason,
+                       "error_message": "Form asks desired salary amount",
+                       "human_question": "What is your desired base salary?",
+                       "human_options": ["Approve: canonical", "Skip"]}],
+        })
+        assert result["results"][0]["status"] == "error", reason
+        assert "canonical base salary" in result["results"][0]["error"]
+    assert not any("UPDATE ops.applications" in c[0] for c in pool.calls)
+
+
+def test_complete_repeat_custom_question_rejected_with_banked(ops_client):
+    client, pool = ops_client
+    pool.script = [("FROM ops.answer_bank", {"answer": "2 years"})]
+    result = call_tool(client, "ops_complete_batch", {
+        "agent": "antigravity",
+        "items": [{"application_id": APP_ID, "outcome": "needs_human",
+                   "reason": "custom_question",
+                   "error_message": "Form asks dbt years, brief silent",
+                   "human_question": "How many years of dbt?",
+                   "human_options": ["Approve: 2", "Skip"]}],
+    })
+    assert result["results"][0]["status"] == "error"
+    assert "already answered" in result["results"][0]["error"]
+    assert "2 years" in result["results"][0]["error"]
+    # Lookup used the normalized key; application was NOT parked.
+    bank_call = next(c for c in pool.calls if "ops.answer_bank" in c[0])
+    assert bank_call[1] == ("how many years of dbt",)
+    assert not any("UPDATE ops.applications" in c[0] for c in pool.calls)
+
+
+def test_config_sync_appends_answer_bank(ops_client, monkeypatch, tmp_path):
+    client, pool = ops_client
+    profile = tmp_path / "profile_brief.md"
+    profile.write_text("# Profile\nversion: 7\n\nbody\n", encoding="utf-8")
+    monkeypatch.setattr(ops_mcp.settings, "OPS_PROFILE_PATH", str(profile))
+    pool.script = [("FROM ops.answer_bank", [
+        {"question_text": "Years of dbt?", "answer": "2"}])]
+    stale = call_tool(client, "ops_get_config_version", {"version": "7"})
+    assert stale["version"].startswith("7+bank")
+    assert "Answer bank" in stale["profile"]
+    assert "Years of dbt? -> A: 2" in stale["profile"]
+    current = call_tool(client, "ops_get_config_version",
+                        {"version": stale["version"]})
+    assert current == {"version": stale["version"], "current": True}

@@ -43,9 +43,17 @@ report `needs_human` instead of guessing.
   full-time application; engagement mode comes from the claimed task /
   company check, not from improvisation.
 - Availability, links, education, certifications, demographics, skill
-  years, salary rules: from the profile brief only. Salary free text
-  and numeric rules are in the brief; an unagreed salary commitment is
-  a stop condition.
+  years, salary rules: from the profile brief only.
+- Salary (Omkar, Dec 30, 2026): the canonical base salary in the
+  profile brief is ALWAYS the answer. Any current/desired/expected/
+  base salary or compensation-amount field: enter that amount
+  (hourly equivalent if hourly; range dropdown = range containing
+  it; free text = that amount as base). Never park `needs_human`,
+  never ask Omkar for a salary amount -- auto-use it every time,
+  like an answer-bank answer. The server rejects salary-amount
+  parks. Only stop: a forced agreement accepting a posted salary
+  BELOW the canonical floor as a condition of applying, or a
+  bonus/total-comp commitment the brief does not cover.
 - Answer every question truthfully per the brief, including
   double-negative authorization questions — read them twice.
 
@@ -61,11 +69,15 @@ Every needs_human item MUST include all of:
   ["Approve: use X", "Approve: use Y", "Reject this role"].
 Server rejects needs_human missing any of these. Approve in the
 dashboard saves his answer (`extra.human_answer`) and re-queues the
-application at `gated` — on resume, read that answer first.
+application at `resume_ready` (artifact present) — the claim
+carries `human_answer`/`human_question`; use it first. Factual
+custom answers also join the canonical answer bank (below).
 
 - `rtr_signature` — asked to sign an RTR / right-to-represent.
-- `unagreed_salary` — must commit to a salary/rate number not agreed
-  in the brief or task.
+- `unagreed_salary` — ONLY for accepting a posted salary below the
+  canonical floor, or a bonus/total-comp commitment not in the
+  brief. A salary AMOUNT field is never this: always enter the
+  canonical base salary from the brief and continue.
 - `personal_document_upload` — asked to upload ID / work-authorization
   or other personal documents.
 - `citizen_gc_only` — role requires citizen / green-card only.
@@ -215,7 +227,56 @@ application at `gated` — on resume, read that answer first.
   retrieve it later. Never plaintext in chat/DB/git/logs.
 - Forward to Omkar manual only when Friday also cannot get
   through: captcha, AI-prohibited JD, no form, or a decision only
-  he can make (RTR/salary/documents). Exact blocker + link always.
+  he can make (RTR/documents/below-floor salary acceptance). Exact
+  blocker + link always.
 - Segregation: Antigravity-retryable (Omkar initiates retry) /
   Friday-portal-or-email / Omkar-answer / Omkar-manual.
   Feed-email roles are Friday's, never needs_human.
+
+## Submitted fields recording (Omkar, Dec 30, 2026 — token-saving)
+
+- Store ONLY new / nonstandard fields. Do NOT record every column:
+  standard profile fields are already in the canonical profile and
+  repeating them burns tokens. SKIP: name, email, phone, address,
+  LinkedIn/GitHub/portfolio links, resume file name, current/past
+  employer+title, education, EEO/demographic answers.
+- In `ops_complete_batch`, a `submitted` item (any channel except
+  `recruiter_email`, which Friday sends) MUST include `channel`,
+  `confirmation_ref` (exact confirmation text/reference), and
+  `form_answers` = {field label as shown: exact value submitted}
+  for new/nonstandard fields only: every custom question, skill
+  years, salary/compensation entered, sponsorship/authorization
+  answer, availability/start/relocation/shift answers, cover-letter
+  or essay text, specific consents ticked, the human_answer used,
+  and anything not in the canonical profile or differing from the
+  standard value. No new fields? Send `form_answers: {}` — explicit
+  "none", never omit the key. Server also strips standard fields.
+- Capture those values as you fill (deterministic DOM read-back
+  before the final submit click where possible), not from memory.
+- NEVER put a password/secret/token/SSN/DOB in `form_answers` —
+  server rejects it; passwords stay in the encrypted vault only.
+- Server rejects `submitted` without channel + confirmation_ref +
+  form_answers key. No confirmation = not submitted; report
+  honestly instead of guessing values.
+- Friday's native-Chrome portal applies follow the same rule;
+  Omkar sees new/nonstandard fields on the application detail page.
+
+## Answer bank: asked once, reused forever (Omkar, Dec 30, 2026)
+
+- A NEW form question is asked once. When Omkar answers it (dashboard
+  Approve on a `custom_question` row), the answer is stored
+  canonically in `ops.answer_bank` and shipped with the profile sync
+  (`ops_get_config_version` appends an "Answer bank" section; the
+  version gains a `+bank<hash>` suffix when it changes).
+- Before parking `custom_question`, check the profile brief AND the
+  answer bank: same question, same meaning, any wording -> use the
+  banked answer automatically and continue. Never ask again, never
+  wait on Omkar for it. The server also rejects a repeat
+  `custom_question` park and returns the banked answer.
+- On claim, a task may carry `human_answer`/`human_question` (Omkar
+  already answered for that application) -- use it first.
+- Only factual custom questions are banked. Per-role decisions
+  (RTR, documents, citizen/clearance) are never reused across roles
+  and still stop for Omkar every time. Salary amount is NOT such a
+  decision: the canonical base salary is always auto-used (above);
+  only accepting a posted below-floor salary still stops.

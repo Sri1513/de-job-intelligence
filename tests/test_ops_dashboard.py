@@ -274,6 +274,7 @@ def test_default_date_falls_back_to_latest_scraped(client):
 
 @pytest.mark.parametrize("action,target", [
     ("approve", "gated"), ("reject", "gated_out"), ("skip", "skipped"),
+    ("completed", "submitted"),
 ])
 def test_needs_human_transitions_write_event(client, action, target):
     c, pool = client
@@ -281,9 +282,12 @@ def test_needs_human_transitions_write_event(client, action, target):
                     {"id": APP_ID, "status": target})]
     r = c.post(f"/needs-human/{APP_ID}/{action}", headers=AUTH)
     assert r.status_code == 303
-    update_sql, update_params = pool.calls[0]
+    update_sql, update_params = next(
+        c for c in pool.calls if "UPDATE ops.applications" in c[0])
     assert "needs_human_reason = NULL" in update_sql
-    assert update_params == (action, action, target, "", action, APP_ID)
+    assert update_params == (action, action, target, action, action,
+                             action, "", "", "", action, APP_ID)
+    assert "submitted_at = CASE" in update_sql
     assert "human_answer" in update_sql
     # Regression Dec 30: uncast params in jsonb_build_object raised
     # psycopg IndeterminateDatatype -> approve 500. Mock pool never
@@ -337,6 +341,8 @@ def test_detail_assembly(client):
     r = c.get(f"/applications/{APP_ID}", headers=AUTH)
     assert r.status_code == 200
     assert "CONF-1" in r.text and "Resume.pdf" in r.text
+    assert "nonstandard submitted fields" in r.text
+    assert "sponsorship" in r.text
     assert f"/artifacts/{ART_ID}" in r.text
 
 
@@ -498,5 +504,35 @@ def test_needs_human_segregated_sections(client):
     for text in ("Antigravity-retryable", "Friday-portal-or-email",
                  "Omkar-answer", "Omkar-manual", "Open apply link",
                  "https://example.com/apply/1", "Reason — why waiting",
-                 "reCAPTCHA gate", "#bucket-omkar_manual"):
+                 "reCAPTCHA gate", "#bucket-omkar_manual",
+                 "Mark completed / submitted", "/completed"):
         assert text in r.text, text
+
+
+def test_approve_custom_question_banks_answer_salary_does_not(client):
+    c, pool = client
+    pool.script = [
+        ("needs_human_detail'->>'question' AS q",
+         {"needs_human_reason": "custom_question",
+          "q": "How many years of dbt?"}),
+        ("UPDATE ops.applications", {"id": APP_ID, "status": "resume_ready"}),
+    ]
+    r = c.post(f"/needs-human/{APP_ID}/approve", headers=AUTH,
+               data={"answer": "2 years"})
+    assert r.status_code == 303
+    bank = [params for sql, params in pool.calls
+            if "INSERT INTO ops.answer_bank" in sql]
+    assert bank == [("how many years of dbt", "How many years of dbt?",
+                     "2 years", APP_ID)]
+
+    pool.calls.clear()
+    pool.script = [
+        ("needs_human_detail'->>'question' AS q",
+         {"needs_human_reason": "unagreed_salary",
+          "q": "Accept posted $88,920?"}),
+        ("UPDATE ops.applications", {"id": APP_ID, "status": "resume_ready"}),
+    ]
+    r = c.post(f"/needs-human/{APP_ID}/approve", headers=AUTH,
+               data={"answer": "Accept posted and submit"})
+    assert r.status_code == 303
+    assert not any("ops.answer_bank" in sql for sql, _ in pool.calls)

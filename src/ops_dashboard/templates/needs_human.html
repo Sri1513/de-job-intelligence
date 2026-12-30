@@ -27,6 +27,13 @@
     <input name="answer" placeholder="Your answer / approval note (saved, pipeline resumes with it)" class="flex-1 min-w-64 bg-slate-900/70 border border-slate-700 rounded-lg px-3 py-2 text-sm">
     <button class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold px-4 py-2 rounded-lg">Approve &amp; resume</button>
   </form>
+  {% if s.key == "omkar_manual" %}
+  <form method="post" action="/needs-human/{{ r.application_id }}/completed" class="mt-3 flex flex-wrap gap-2 items-center">
+    <input name="confirmation" placeholder="Confirmation ID / note (optional, saved)" class="flex-1 min-w-64 bg-slate-900/70 border border-slate-700 rounded-lg px-3 py-2 text-sm">
+    <button class="bg-green-600 hover:bg-green-500 text-white text-sm font-semibold px-4 py-2 rounded-lg">✅ Mark completed / submitted</button>
+  </form>
+  <div class="text-slate-400 text-sm mt-1">You did this one manually → flags it submitted, clears it from Needs Human. Use Approve only if Friday/Antigravity should resume it.</div>
+  {% endif %}
   <div class="mt-2 flex gap-2">
     {% for action, label, cls in [("reject","Reject — gate out","bg-red-700 hover:bg-red-600"),("skip","Skip — park","bg-slate-700 hover:bg-slate-600")] %}
     <form method="post" action="/needs-human/{{ r.application_id }}/{{ action }}">
