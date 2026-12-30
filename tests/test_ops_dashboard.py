@@ -256,6 +256,20 @@ def test_submitted_status_pill_is_green(client):
     assert 'bg-green-600 text-white border-green-500">Status: submitted' in r.text
 
 
+def test_default_date_falls_back_to_latest_scraped(client):
+    # Dec 30 regression: batch scraped Dec 29, default=today hid all.
+    import datetime as _dt
+    c, pool = client
+    yesterday = _dt.datetime.now(ops_dash.ET).date() - _dt.timedelta(days=1)
+    pool.script = [("max(d) AS latest", {"latest": yesterday})]
+    assert ops_dash.parse_on_date(None) == yesterday
+    assert ops_dash.parse_on_date("all") is None
+    assert ops_dash.parse_on_date("2026-12-29") == _dt.date(2026, 12, 29)
+    # Nothing scraped yet -> today, not a crash.
+    pool.script = [("max(d) AS latest", {"latest": None})]
+    assert ops_dash.parse_on_date(None) == _dt.datetime.now(ops_dash.ET).date()
+
+
 @pytest.mark.parametrize("action,target", [
     ("approve", "gated"), ("reject", "gated_out"), ("skip", "skipped"),
 ])
