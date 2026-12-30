@@ -245,7 +245,8 @@ def test_needs_human_transitions_write_event(client, action, target):
     assert r.status_code == 303
     update_sql, update_params = pool.calls[0]
     assert "needs_human_reason = NULL" in update_sql
-    assert update_params == (action, target, APP_ID)
+    assert update_params == (action, target, "", action, APP_ID)
+    assert "human_answer" in update_sql
     assert any("INSERT INTO ops.events" in s for s, _ in pool.calls)
     assert pool.conn.committed
 
@@ -397,3 +398,24 @@ def test_backgrounds_gallery_and_upload_auth(client):
     assert "auto-nature" in ids and "glow" in ids
     # public wallpaper asset (login backdrop), no auth needed
     assert c.get("/static/lockscreen-bg.webp").status_code == 200
+
+
+def test_needs_human_page_shows_why_question_options(client):
+    c, pool = client
+    pool.script = [("needs_human_detail", [{
+        "application_id": APP_ID, "status": "needs_human",
+        "company_normalized": "acme", "title_snapshot": "Data Engineer",
+        "source_snapshot": "linkedin", "needs_human_reason": "custom_question",
+        "last_error_code": None, "last_error_message": "Step 3 asks shift",
+        "updated_at": None, "recipient_email": None, "submit_url": None,
+        "needs_human_detail": {"blocker": "TalentGlade Step 3: shift?",
+                               "question": "Which shift?",
+                               "options": ["Approve: any shift", "Reject"]},
+    }])]
+    r = c.get("/needs-human", headers=AUTH)
+    assert r.status_code == 200
+    for text in ("Why waiting", "Form question needs your answer",
+                 "TalentGlade Step 3: shift?", "What I need from you",
+                 "Which shift?", "Approve: any shift",
+                 "Approve &amp; resume", "re-queued at gate"):
+        assert text in r.text, text

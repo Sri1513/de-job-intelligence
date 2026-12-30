@@ -1,16 +1,23 @@
 {% extends "base.html" %}{% block title %}Needs Human{% endblock %}{% block body %}
 <h1 class="text-2xl font-bold mb-4">Needs Human inbox</h1>
-<p class="text-sm text-slate-400 mb-4">Approve re-queues at the gate; reject gates out; skip parks it. Every action writes an event.</p>
+<p class="text-sm text-slate-400 mb-4">Each card says exactly why it is waiting and what approval is needed. <b class="text-emerald-300">Approve</b> saves your answer and re-queues it (status → gated) so Friday/Antigravity resume the pipeline. Reject gates it out. Skip parks it.</p>
 <div class="space-y-3">
 {% for r in rows %}
-<div class="dj-glass-tile border border-amber-900/60 rounded-xl p-4 flex flex-wrap gap-3 items-center">
-  <div class="min-w-64">
-    <a class="text-emerald-300 hover:underline font-semibold" href="/applications/{{ r.application_id }}">{{ r.title_snapshot }}</a>
-    <div class="text-sm text-slate-400">{{ r.company_normalized }} · {{ r.source_snapshot }} · {{ r.status }}</div>
-    <div class="text-sm text-amber-400">{{ r.needs_human_reason or "" }}{% if r.last_error_message %} — {{ r.last_error_message }}{% endif %}</div>
+<div class="dj-glass-tile border border-amber-900/60 rounded-xl p-4">
+  <a class="text-emerald-300 hover:underline font-semibold" href="/applications/{{ r.application_id }}">{{ r.title_snapshot }}</a>
+  <div class="text-sm text-slate-400">{{ r.company_normalized }} · {{ r.source_snapshot }} · {{ r.status }}{% if r.updated_at %} · waiting since {{ r.updated_at }}{% endif %}</div>
+  <div class="mt-3 space-y-2 text-sm">
+    <div><span class="font-bold text-amber-300">Why waiting:</span> {{ r.reason_label }}{% if r.blocker %} — {{ r.blocker }}{% else %} <span class="text-red-300">(blocker detail missing — agent must re-report with exact blocker)</span>{% endif %}</div>
+    <div><span class="font-bold text-amber-300">What I need from you:</span> {{ r.human_question or "Approve to resume, Reject to gate out, or Skip to park — no specific question was recorded." }}</div>
+    {% if r.human_options %}<div><span class="font-bold text-amber-300">Options:</span><ul class="list-disc ml-5">{% for o in r.human_options %}<li>{{ o }}</li>{% endfor %}</ul></div>{% endif %}
+    <div class="text-slate-400">Approve → answer saved + re-queued at gate for Friday/Antigravity to continue. Reject → gated out, no apply. Skip → parked.</div>
   </div>
-  <div class="ml-auto flex gap-2">
-    {% for action, label, cls in [("approve","Approve","bg-emerald-600 hover:bg-emerald-500"),("reject","Reject","bg-red-700 hover:bg-red-600"),("skip","Skip","bg-slate-700 hover:bg-slate-600")] %}
+  <form method="post" action="/needs-human/{{ r.application_id }}/approve" class="mt-3 flex flex-wrap gap-2 items-center">
+    <input name="answer" placeholder="Your answer / approval note (saved, pipeline resumes with it)" class="flex-1 min-w-64 bg-slate-900/70 border border-slate-700 rounded-lg px-3 py-2 text-sm">
+    <button class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold px-4 py-2 rounded-lg">Approve &amp; resume</button>
+  </form>
+  <div class="mt-2 flex gap-2">
+    {% for action, label, cls in [("reject","Reject — gate out","bg-red-700 hover:bg-red-600"),("skip","Skip — park","bg-slate-700 hover:bg-slate-600")] %}
     <form method="post" action="/needs-human/{{ r.application_id }}/{{ action }}">
       <button class="{{ cls }} text-white text-sm font-semibold px-4 py-2 rounded-lg">{{ label }}</button>
     </form>{% endfor %}

@@ -340,12 +340,24 @@ def test_complete_needs_human_reason_enum(ops_client):
                    "reason": "vibes"}],
     })
     assert bogus["results"][0]["status"] == "error"
-    ok = call_tool(client, "ops_complete_batch", {
+    bare = call_tool(client, "ops_complete_batch", {
         "agent": "antigravity",
         "items": [{"application_id": APP_ID, "outcome": "needs_human",
                    "reason": "captcha_blocked"}],
     })
+    assert bare["results"][0]["status"] == "error"  # no exact blocker
+    ok = call_tool(client, "ops_complete_batch", {
+        "agent": "antigravity",
+        "items": [{"application_id": APP_ID, "outcome": "needs_human",
+                   "reason": "captcha_blocked",
+                   "error_message": "LinkedIn checkpoint CAPTCHA at submit step",
+                   "human_question": "Solve CAPTCHA in your browser?",
+                   "human_options": ["Approve: solved, resume", "Skip"]}],
+    })
     assert ok["results"][0]["status"] == "needs_human"
+    update_sql = [c[0] for c in pool.calls
+                  if "UPDATE ops.applications" in c[0]][-1]
+    assert "needs_human_detail" in update_sql
 
 
 # ------------------------------------------------------------- run/company
