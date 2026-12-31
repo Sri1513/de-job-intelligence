@@ -199,7 +199,7 @@ def test_split_queues_hit_separate_tables(client):
     assert "Missing Skills" in r.text and "Actions" in r.text
     assert "<details" in r.text and "Job description" in r.text
     assert "Personal Notes" in r.text and "Save notes" in r.text and "🚫 Gated out" in r.text
-    assert "Gated out: Unable to sponsor visas" in r.text
+    assert "Gated out — reason: Unable to sponsor visas" in r.text
     assert "Build pipelines with Spark" in r.text
     sql, params = pool.calls[-1]
     assert "ops.linkedin_feed_posts" not in sql
@@ -228,6 +228,31 @@ def test_split_queues_hit_separate_tables(client):
     r = c.get("/queue/feed?date=all", headers=AUTH)
     assert r.status_code == 200 and "A Recruiter" in r.text
     assert "72%" in r.text and "Sponsors" in r.text
+
+    # Feed gated_out must show status + exact reason, not plain "Not emailed".
+    pool.script = [("ops.linkedin_feed_posts", [{
+        "application_id": APP_ID, "status": "gated_out",
+        "gate_reason": "Visa: USC / GC Only",
+        "skill_match_score": None, "priority_score": None,
+        "submitted_at": None, "needs_human_reason": None,
+        "title": "Azure Data Engineer", "company": "Succor Example",
+        "location_raw": "Hamilton, NJ", "author_name": "A Recruiter",
+        "author_headline": "Hiring", "contact_email": "rav@example.com",
+        "has_email": True, "post_url": "https://example.com/p/2",
+        "effective_posted_at": None, "scraped_at": None,
+        "match_extra": None, "known_sponsorship": None,
+        "blocked_until": None, "block_reason": None,
+        "outreach_sent_at": None, "outreach_status": None,
+        "outreach_to": None, "follow_up_due_at": None,
+        "follow_up_count": 0, "engagement_likes": 0,
+        "engagement_comments": 0,
+        "description": "Visa: USC / GC Only",
+    }])]
+    r = c.get("/queue/feed?status=gated_out&date=all", headers=AUTH)
+    assert r.status_code == 200
+    assert "Status: gated_out" in r.text
+    assert "Gated out — reason: Visa: USC / GC Only" in r.text
+    assert "Not emailed — gated out" in r.text
     assert "✉ Email sent" in r.text and "bg-green-600" in r.text
     assert "Status: submitted" not in r.text
     assert "Follow-up due" in r.text and "✅ Applied" not in r.text
@@ -487,6 +512,25 @@ def test_needs_human_segregated_sections(client):
         "blocker": "reCAPTCHA"}) == "omkar_manual"
     assert classify_needs_human({"needs_human_reason": "login_expired",
         "blocker": "Apply redirects to talent community"}) == "omkar_manual"
+    # Friday-first WAF rows are Friday's, even stored captcha_blocked.
+    assert classify_needs_human({"needs_human_reason": "captcha_blocked",
+        "blocker": "NOT_DOING_AT_ALL -> FRIDAY_MUSE_CHROME_FIRST | "
+                   "Workday WAF Security Check",
+        "human_question": "Friday tries first via native Chrome "
+                          "Muse extension."}) == "friday_email"
+    assert classify_needs_human({"needs_human_reason": "captcha_blocked",
+        "blocker": "Workday WAF blocked headless Chrome"}) == "friday_email"
+    # True manual challenges stay Omkar's.
+    assert classify_needs_human({"needs_human_reason": "captcha_blocked",
+        "blocker": "HTTP 403 + DataDome CAPTCHA"}) == "omkar_manual"
+    assert classify_needs_human({"needs_human_reason": "login_expired",
+        "blocker": "DO_NOT_RETRY | AI-prohibited warning in JD",
+        "human_question": "Manual apply or skip?"}) == "omkar_manual"
+    # A redirect mention alone is a decision, not manual work.
+    assert classify_needs_human({"needs_human_reason": "citizen_gc_only",
+        "blocker": "role-only no-sponsorship hard bar, redirected "
+                   "to login.ibm.com account wall",
+        "human_question": "Confirm skip?"}) == "omkar_answer"
     c, pool = client
     pool.script = [("needs_human_detail", [{
         "application_id": APP_ID, "status": "needs_human",

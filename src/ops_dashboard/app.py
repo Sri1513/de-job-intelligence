@@ -97,13 +97,32 @@ NEEDS_HUMAN_SECTIONS = [
      "Captcha, AI-prohibited, or no-form cases only you can do "
      "manually — or Reject/Skip."),
 ]
-_MANUAL_SIGNALS = ("captcha", "recaptcha", "datadome", "prohibit",
-                   "ai tools", "redirect", "no form", "talent community",
-                   "complete manually", "apply manually", "essay")
-_FRIDAY_SIGNALS = ("no gmail", "friday via gmail", "friday should send",
-                   "sent by friday", "account creation", "create account",
-                   "sign in", "login", "waf", "bot screen", "form bounce")
+# Explicit routing written by Antigravity/Friday into the blocker:
+# Friday tries native Chrome first, so these are never Omkar-manual
+# even when the stored reason is captcha_blocked (Workday WAF rows).
+_FRIDAY_FIRST_SIGNALS = ("friday_muse_chrome_first", "friday chrome first",
+                         "friday tries first", "friday to finish",
+                         "friday via", "friday should", "route to friday",
+                         "native chrome", "muse extension",
+                         "not_doing_at_all")
+# Friday already tried and also could not get through -> Omkar-manual.
+_FRIDAY_FAILED_SIGNALS = ("friday also cannot", "friday cannot",
+                          "friday could not", "friday failed")
+# True manual-only blockers. Bare "captcha"/"redirect"/"essay" are
+# deliberately absent: WAF security checks are Friday-first, a
+# redirect can be a confirm-skip question, and Friday can write an
+# essay. Specific challenge products stay manual.
+_MANUAL_SIGNALS = ("recaptcha", "hcaptcha", "datadome", "turnstile",
+                   "prohibit", "ai tools", "no form", "talent community",
+                   "complete manually", "apply manually", "manual apply")
+# Portal walls Friday's native-Chrome session may pass.
+_FRIDAY_PORTAL_SIGNALS = ("waf", "security check", "bot screen")
+_FRIDAY_SIGNALS = ("no gmail", "sent by friday", "account creation",
+                   "create account", "sign in", "login", "form bounce",
+                   "otp", "verification code")
 _RETRY_SIGNALS = ("retry", "try again")
+_NO_RETRY_SIGNALS = ("do_not_retry", "do not retry", "never retry",
+                     "no retry", "not retry")
 
 
 def classify_needs_human(row: dict) -> str:
@@ -111,10 +130,24 @@ def classify_needs_human(row: dict) -> str:
     text = " ".join(str(row.get(k) or "") for k in
                     ("blocker", "human_question",
                      "last_error_message")).lower()
-    if reason == "captcha_blocked" or any(s in text for s in _MANUAL_SIGNALS):
+    if any(s in text for s in _FRIDAY_FIRST_SIGNALS) and not any(
+            s in text for s in _FRIDAY_FAILED_SIGNALS):
+        return "friday_email"
+    # Hard-bar / decision rows are Omkar's call even when the note
+    # mentions a login wall in passing (e.g. login.ibm.com).
+    if reason in ("citizen_gc_only", "clearance_required",
+                  "rtr_signature", "personal_document_upload",
+                  "unagreed_salary", "reply_needs_review"):
+        return "omkar_answer"
+    if any(s in text for s in _MANUAL_SIGNALS):
         return "omkar_manual"
-    if any(s in text for s in _RETRY_SIGNALS):
+    if any(s in text for s in _FRIDAY_PORTAL_SIGNALS):
+        return "friday_email"
+    if any(s in text for s in _RETRY_SIGNALS) and not any(
+            s in text for s in _NO_RETRY_SIGNALS):
         return "antigravity_retryable"
+    if reason == "captcha_blocked":
+        return "omkar_manual"
     if reason == "login_expired" or any(
             s in text for s in _FRIDAY_SIGNALS) or (
             row.get("source_snapshot") == "linkedin_feed"

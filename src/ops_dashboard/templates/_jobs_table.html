@@ -44,7 +44,7 @@
     {% endif %}
   </div>
   {% if r.status == "gated_out" %}
-  <div class="mt-3 rounded-lg border border-red-800/60 bg-red-950/40 p-3 text-xs text-red-200">🚫 Gated out: {{ (r.gate_reason or r.needs_human_reason or r.block_reason or ("No sponsorship — company flagged" if r.known_sponsorship == "no" else "Reason not recorded — re-gate to capture exact quote"))|truncate(320, True) }}</div>
+  <div class="mt-3 rounded-lg border-2 border-red-500 bg-red-900 p-3 text-xs font-semibold text-white">🚫 Gated out — reason: {{ (r.gate_reason or r.needs_human_reason or r.block_reason or ("No sponsorship — company flagged" if r.known_sponsorship == "no" else "Reason not recorded — re-gate to capture exact quote"))|truncate(320, True) }}</div>
   {% endif %}
   <details class="mt-3 rounded-lg border border-white/10 dj-glass-subtile">
     <summary class="cursor-pointer px-3 py-2.5 text-xs font-semibold text-slate-100 select-none">▶ 📄 {{ "Job description" if kind == "jobs" else "Post" }}</summary>
@@ -64,7 +64,7 @@
   <div class="mt-2 flex flex-col items-start gap-1.5">
     {% set type = r.workplace_type or r.employment_type %}
     <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800/80 text-slate-200 border border-white/10">{{ type or "Unknown" }}</span>
-    {% if kind == "jobs" %}<span class="px-2 py-0.5 rounded text-[10px] font-semibold border {{ 'bg-green-600 text-white border-green-500' if r.status in ('submitted', 'verified') else 'bg-slate-800/80 text-slate-200 border-white/10' }}">Status: {{ r.status }}</span>{% endif %}
+    <span class="px-2 py-0.5 rounded text-[10px] font-semibold border {{ 'bg-green-600 text-white border-green-500' if r.status in ('submitted', 'verified') else ('bg-red-700 text-white border-red-500' if r.status == 'gated_out' else 'bg-slate-800/80 text-slate-200 border-white/10') }}">Status: {{ r.status }}</span>
     <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800/80 text-slate-200 border border-white/10 uppercase">{{ r.source if kind == "jobs" and r.source else "LINKEDIN FEED" }}</span>
     {% if kind == "jobs" and r.applicant_count is not none %}<span class="text-slate-300">{{ r.applicant_count }} applicants</span>{% endif %}
     {% if kind == "feed" and r.author_name %}<span class="text-slate-300">{{ r.author_name }}</span>{% endif %}
@@ -90,7 +90,7 @@
 <td class="p-4">
   <div class="flex flex-col gap-2">
     {% if src_url %}<a href="{{ src_url }}" target="_blank" rel="noopener" class="dj-color-glass bg-blue-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">📍 {{ r.location_raw or "Source" }} ↗</a>{% endif %}
-    {% if kind == "jobs" %}<span class="dj-color-glass {{ state_colors.get(r.status, 'bg-slate-600') }} text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">{{ state_labels.get(r.status, r.status) }}</span>{% endif %}
+    <span class="dj-color-glass {{ state_colors.get(r.status, 'bg-slate-600') }} text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">{{ state_labels.get(r.status, r.status) }}</span>
     {% if r.outreach_sent_at or r.outreach_status == "sent" %}
 <span class="dj-color-glass {{ 'bg-green-600' if kind == "feed" else 'bg-violet-600' }} text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">✉ {{ "Email sent" if kind == "feed" else "Emailed" }}{% if r.outreach_sent_at %} {{ r.outreach_sent_at.strftime("%m/%d %H:%M") if r.outreach_sent_at.strftime is defined else r.outreach_sent_at }}{% endif %}</span>
     {% if r.follow_up_sent_at or (r.follow_up_count or 0) > 0 %}
@@ -102,6 +102,8 @@
     {% elif r.follow_up_due_at %}
     <span class="dj-color-glass bg-slate-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">↪ Follow-up due {{ r.follow_up_due_at.strftime("%m/%d %H:%M") if r.follow_up_due_at.strftime is defined else r.follow_up_due_at }}</span>
     {% endif %}
+    {% elif r.status == "gated_out" %}
+    <span class="dj-color-glass bg-red-700 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">🚫 Not emailed — gated out</span>
     {% elif email or kind == "feed" %}
     <span class="dj-color-glass bg-slate-600 text-white text-xs font-semibold text-center px-3 py-2 rounded-lg">✉ Not emailed</span>
     {% endif %}

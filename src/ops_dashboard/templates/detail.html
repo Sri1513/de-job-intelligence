@@ -6,6 +6,12 @@
   {% if app.confirmation_ref %}· confirmation {{ app.confirmation_ref }}{% endif %}
   {% if app.submitted_at %}· submitted {{ app.submitted_at }}{% endif %}</p>
 
+{% if app.status == "gated_out" %}
+<section class="rounded-xl border-2 border-red-500 bg-red-900 p-4 mb-4">
+<h2 class="font-semibold mb-2 text-white">🚫 Gated out — reason</h2>
+<p class="text-sm font-semibold text-white">{{ (app.extra.gate_reason if app.extra and app.extra.gate_reason else None) or (app.gate_reasons|join("; ") if app.gate_reasons else None) or app.last_error_message or "Reason not recorded — re-gate to capture exact quote" }}</p>
+</section>{% endif %}
+
 {% if posting %}
 <section class="dj-glass-tile border border-slate-800 rounded-xl p-4 mb-4">
 <h2 class="font-semibold mb-2">Formal posting</h2>
