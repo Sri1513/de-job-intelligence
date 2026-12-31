@@ -55,6 +55,7 @@ from src.workers.followup_dag import (
     gmail_service,
     in_send_window,
     send_followup,
+    set_rich_content,
     thread_has_reply,
 )
 
@@ -151,7 +152,9 @@ def send_ops_outreach(application_id, *, to, subject, body, kind="initial",
         if cc:
             em["Cc"] = cc
         em["Subject"] = subject
-        em.set_content(body)
+        # Gemini-format **headings** must bold: plain+HTML alternative,
+        # never literal ** (Omkar 2026-12-31).
+        set_rich_content(em, body)
         if attachment:
             em.add_attachment(attachment[1], maintype="application",
                               subtype="pdf", filename=attachment[0])

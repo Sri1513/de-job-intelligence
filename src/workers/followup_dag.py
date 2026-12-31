@@ -21,8 +21,10 @@ Default is dry-run (no DB writes, no sends).
 """
 import argparse
 import base64
+import html as _html
 import logging
 import os
+import re
 import subprocess
 from datetime import datetime, timezone
 from email.message import EmailMessage
@@ -48,6 +50,63 @@ def gmail_service():
     if creds.expired and creds.refresh_token:
         creds.refresh(Request())
     return build("gmail", "v1", credentials=creds)
+
+
+def plain_body(body):
+    """Markdown-ish body -> clean text/plain (no literal **)."""
+    return body.replace("**", "")
+
+
+def html_body(body):
+    """Markdown-ish body -> text/html: **x** becomes <strong>x</strong>,
+    '- ' lines become a bullet list, blank lines split paragraphs,
+    bare URLs become links. Omkar 2026-12-31: Gemini-format headings
+    must actually bold, never show literal **."""
+    def inline(text):
+        text = _html.escape(text)
+        text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
+        text = re.sub(r"(https?://[^\s<]+)",
+                      r'<a href="\1">\1</a>', text)
+        return text
+
+    out, bullets = [], []
+
+    def flush_bullets():
+        if bullets:
+            out.append("<ul>" + "".join(
+                f"<li>{inline(b)}</li>" for b in bullets) + "</ul>")
+            bullets.clear()
+
+    para_lines = []
+
+    def flush_para():
+        if para_lines:
+            out.append("<p>" + "<br>\n".join(
+                inline(ln) for ln in para_lines) + "</p>")
+            para_lines.clear()
+
+    for ln in body.strip().split("\n"):
+        ln = ln.rstrip()
+        if ln.startswith("- "):
+            flush_para()
+            bullets.append(ln[2:])
+        elif not ln.strip():
+            flush_para()
+            flush_bullets()
+        else:
+            flush_bullets()
+            para_lines.append(ln)
+    flush_para()
+    flush_bullets()
+    return ("<html><body style=\"font-family:Arial,sans-serif;"
+            "font-size:14px;line-height:1.5;color:#222\">"
+            + "\n".join(out) + "</body></html>")
+
+
+def set_rich_content(em, body):
+    """multipart/alternative: clean plain text + HTML with <strong>."""
+    em.set_content(plain_body(body))
+    em.add_alternative(html_body(body), subtype="html")
 
 
 def _headers(msg):
@@ -178,7 +237,7 @@ def send_followup(svc, row, body, my_email):
     if h.get("message-id"):
         em["In-Reply-To"] = h["message-id"]
         em["References"] = h["message-id"]
-    em.set_content(body)
+    set_rich_content(em, body)
     raw = base64.urlsafe_b64encode(em.as_bytes()).decode()
     return svc.users().messages().send(
         userId="me",
